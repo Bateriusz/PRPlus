@@ -15,6 +15,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import pl.prplus.archive.playback.ArchivePlayerController
 import pl.prplus.archive.playback.PlayerPanelRequest
 import pl.prplus.archive.playback.SHOW_PLAYER
+import pl.prplus.archive.playback.openAppLibrary
 import pl.prplus.archive.ui.ArchiveBrowserModel
 import pl.prplus.archive.ui.ArchiveBrowserScreen
 import pl.prplus.archive.ui.LocalArchiveBrowserData
@@ -23,7 +24,12 @@ import pl.prplus.archive.ui.theme.PRPlusTheme
 class MainActivity : ComponentActivity() {
     private val browser by lazy {
         ViewModelProvider(this, viewModelFactory {
-            initializer { ArchiveBrowserModel(LocalArchiveBrowserData(applicationContext), createSavedStateHandle()) }
+            initializer {
+                val personal = try { openAppLibrary(applicationContext) } catch (_: Exception) { null }
+                ArchiveBrowserModel(
+                    LocalArchiveBrowserData(applicationContext), createSavedStateHandle(), personal, hasLibrary = true,
+                )
+            }
         })[ArchiveBrowserModel::class.java]
     }
 

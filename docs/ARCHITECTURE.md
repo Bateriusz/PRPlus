@@ -1,6 +1,6 @@
 # Architecture — initial direction
 
-The launcher remains a Compose scaffold; the [offline catalogue substrate](ARCHIVE_OFFLINE.md) defines metadata storage and search. Live access, playback, and a real browsing UI below are still proposals, not implemented behavior. See the [PRP-1 source decision](research/polish-radio-archive.md) and [pinned Android setup](ANDROID_SETUP.md).
+The app has a Compose catalogue browser, direct archived MP3 playback and a device-only personal library. The [offline catalogue substrate](ARCHIVE_OFFLINE.md) defines metadata storage and search; source coverage remains observational. See the [PRP-1 source decision](research/polish-radio-archive.md) and [pinned Android setup](ANDROID_SETUP.md).
 
 ## System boundary
 
@@ -31,11 +31,11 @@ Arrows to source systems are conditional on research/authorization. Local reposi
 - **UI:** Compose, Material 3, navigation, ViewModels with immutable observable state; station/programme/episode screens, global search independent of station selection, player, personal library; expose partial index and freshness states.
 - **Data:** An explicit source adapter, normalized station/programme/episode models, paging and error classification. The public pilot uses cancellable OkHttp HTTPS and SQLite FTS; its [observational contract](ARCHIVE_PUBLIC.md) never asserts authoritative completeness. Retain source IDs, timestamps, provenance and uncertainty about media. Avoid speculative API details.
 - **Indexing/search:** Enumerate the entire authorized logical archive, not a curated list. Page to completion with checkpoints, deduplicate stable source IDs, resume interrupted imports and refresh changes/removals incrementally. Reconcile source counts or other coverage evidence; report partial coverage rather than assuming completeness. Provide efficient global programme/episode queries (e.g. Room FTS or indexed normalized fields) with Polish text handling and title variants. Do not fetch media solely for metadata indexing.
-- **Persistence:** Room for searchable metadata index/cache, favourites and listening history (or justified index alternative from PRP-1). Distinct retention policies. Migrations when schemas change. No persistent audio storage.
-- **Playback:** AndroidX Media3 ExoPlayer hosted in MediaSessionService, controlled through MediaController; audio focus, media notification, lifecycle and interruptions handled centrally. A private indexed-episode command only admits the public HTTPS MP3 locator; no arbitrary media URI is accepted. See [playback](PLAYBACK.md). Persisted resume belongs to PRP-7.
+- **Persistence:** SQLite FTS for the rebuildable catalogue; independent Room database for favourites and listening history. See [personal library](PERSONAL_LIBRARY.md) for schema and privacy. No persistent audio storage.
+- **Playback:** AndroidX Media3 ExoPlayer hosted in MediaSessionService, controlled through MediaController; audio focus, media notification, lifecycle and interruptions handled centrally. A private indexed-episode command only admits the public HTTPS MP3 locator; no arbitrary media URI is accepted. See [playback](PLAYBACK.md). The service saves and restores listening progress by the indexed episode identity.
 - **Test seams:** Injectable source/repository/clock where appropriate; synthetic fixtures, local HTTP/MockWebServer, fake catalog for UI and real playback instrumentation.
 
-The scaffold starts with one `:app` module: `pl.prplus.archive` is the launcher boundary, `ui` contains the Compose screen and `ui.theme` the visual theme. `catalog` now contains the offline metadata model, source contract and SQLite implementation. Add `playback` and `library` packages when those responsibilities have real implementations. Keep source, player and personal storage out of the UI; do not add empty modules or dependencies before they are used. The application ID remains provisional.
+The scaffold starts with one `:app` module: `pl.prplus.archive` is the launcher boundary, `ui` contains the Compose screen and `ui.theme` the visual theme. `catalog` now contains the offline metadata model, source contract and SQLite implementation. The `playback` package owns the media service and `library` owns the separate Room data. Keep source, player and personal storage out of the UI; do not add empty modules or dependencies before they are used. The application ID remains provisional.
 
 ## Backend decision
 

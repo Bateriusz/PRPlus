@@ -7,8 +7,9 @@ request audio. Episodes with no typed playable reference keep a clear “Brak
 publicznego linku MP3” label and have no play action. Playing opens the player;
 its mini-player stays attached to the catalogue when you go back. Pause, retry,
 end playback, and seek when the source offers it. Unknown duration and no
-seeking are shown as separate conditions. This task does not restore playback
-after process death or implement favourites/history (PRP-7).
+seeking are shown as separate conditions. Select an episode again after restart
+to apply its [saved listening position](PERSONAL_LIBRARY.md) if the source
+actually permits seeking. The app never automatically plays after a restart.
 
 ## Implementation boundaries
 

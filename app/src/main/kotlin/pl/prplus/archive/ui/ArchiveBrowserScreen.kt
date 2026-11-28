@@ -17,6 +17,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -60,6 +61,7 @@ import pl.prplus.archive.catalog.IndexCoverage
 import pl.prplus.archive.catalog.IndexStatus
 import pl.prplus.archive.catalog.Programme
 import pl.prplus.archive.catalog.SourceFailure
+import pl.prplus.archive.library.ListeningHistory
 import pl.prplus.archive.playback.ArchiveMiniPlayer
 import pl.prplus.archive.playback.ArchivePlayerController
 import pl.prplus.archive.playback.ArchivePlayerState
@@ -84,6 +86,22 @@ internal fun ArchiveBrowserScreen(
     val player = playback?.state?.collectAsState()?.value ?: ArchivePlayerState()
     var fullPlayer by rememberSaveable { mutableStateOf(false) }
     var consumedOpening by rememberSaveable { mutableIntStateOf(0) }
+    var clearPersonal by rememberSaveable { mutableStateOf<Boolean?>(null) }
+    clearPersonal?.let { history ->
+        AlertDialog(
+            onDismissRequest = { clearPersonal = null },
+            title = { Text(stringResource(if (history) R.string.library_clear_history else R.string.library_clear_favourites)) },
+            text = { Text(stringResource(if (history) R.string.library_clear_history_explain else R.string.library_clear_favourites_explain)) },
+            confirmButton = {
+                TextButton(onClick = { clearPersonal = null; model.clearPersonal(history) }) {
+                    Text(stringResource(R.string.library_clear_confirm))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { clearPersonal = null }) { Text(stringResource(R.string.library_cancel)) }
+            },
+        )
+    }
     LaunchedEffect(playerPanel) {
         if (playerPanel.revision > consumedOpening) {
             consumedOpening = playerPanel.revision
@@ -105,6 +123,8 @@ internal fun ArchiveBrowserScreen(
         ArchiveScreenKind.STATION -> stringResource(R.string.archive_programmes)
         ArchiveScreenKind.PROGRAMME -> stringResource(R.string.archive_episodes)
         ArchiveScreenKind.EPISODE -> stringResource(R.string.archive_episode)
+        ArchiveScreenKind.FAVOURITES -> stringResource(R.string.library_favourites)
+        ArchiveScreenKind.HISTORY -> stringResource(R.string.library_history)
     }
     Scaffold(
         topBar = {
@@ -140,6 +160,14 @@ internal fun ArchiveBrowserScreen(
                                 Text(stringResource(R.string.archive_search))
                             }
                             LinkAction(model)
+                            if (model.hasLibrary) {
+                                FilledTonalButton(model::favourites, Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                                    Text(stringResource(R.string.library_favourites))
+                                }
+                                FilledTonalButton(model::listeningHistory, Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                                    Text(stringResource(R.string.library_history))
+                                }
+                            }
                         }
                     }
                 }
@@ -182,13 +210,35 @@ internal fun ArchiveBrowserScreen(
                     item("index") { Body { IndexCard(state, model, compact = state.route == ArchiveRoute.Search) } }
                 }
                 when (state.route.kind) {
+                    ArchiveScreenKind.FAVOURITES, ArchiveScreenKind.HISTORY -> {
+                        val history = state.route == ArchiveRoute.History
+                        item("library-actions") {
+                            Body {
+                                StatusErrors(state, model)
+                                LibraryError(state, model)
+                                if (!state.loading && !state.listError && !state.libraryReadError && state.personalRows.isEmpty()) {
+                                    Text(stringResource(if (history) R.string.library_empty_history else R.string.library_empty_favourites))
+                                }
+                                if (state.personalRows.isNotEmpty()) {
+                                    TextButton(onClick = { clearPersonal = history }, modifier = Modifier.heightIn(min = 48.dp)) {
+                                        Text(stringResource(if (history) R.string.library_clear_history else R.string.library_clear_favourites))
+                                    }
+                                }
+                            }
+                        }
+                        items(state.personalRows, key = { "personal:${it.id.namespace.value}:${it.id.sourceKey}" }) { row ->
+                            Body { PersonalCard(row, model) }
+                        }
+                        if (state.hasMore || state.offset > 0) item("library-page") { Body { BrowsePage(state, model) } }
+                    }
                     ArchiveScreenKind.IMPORT -> item("link-import") { Body { ImportForm(state, model) } }
                     ArchiveScreenKind.EPISODE -> item("detail") {
                         Body {
                             StatusErrors(state, model)
+                            LibraryError(state, model)
                             state.detail?.let { row ->
                                 EpisodeDetail(
-                                    row, playback, player,
+                                    row, playback, player, state.episodeHistory,
                                     openPlayer = { fullPlayer = true },
                                 )
                             }
@@ -208,6 +258,12 @@ internal fun ArchiveBrowserScreen(
                                     else -> state.detail?.let {
                                         Section(it.entry.title)
                                         it.station?.let { x -> Text(x) }
+                                    }
+                                }
+                                LibraryError(state, model)
+                                state.favourite?.let { favourite ->
+                                    TextButton(onClick = model::toggleFavourite, modifier = Modifier.heightIn(min = 48.dp)) {
+                                        Text(stringResource(if (favourite) R.string.library_remove_favourite else R.string.library_add_favourite))
                                     }
                                 }
                                 state.programmeImport?.let { imported ->
@@ -241,18 +297,7 @@ internal fun ArchiveBrowserScreen(
                         items(state.rows, key = { "${it.key.kind}:${it.key.id.namespace.value}:${it.key.id.sourceKey}" }) { row ->
                             Body { CatalogueRow(row, model) }
                         }
-                        if (state.hasMore || state.offset > 0) item("browse-page") {
-                            Body {
-                                if (state.offset > 0) FilledTonalButton(
-                                    model::previousPage, Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                                    enabled = !state.loading,
-                                ) { Text(stringResource(R.string.archive_previous_page)) }
-                                if (state.hasMore) FilledTonalButton(
-                                    model::loadMore, Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                                    enabled = !state.loading,
-                                ) { Text(stringResource(R.string.archive_next_page)) }
-                            }
-                        }
+                        if (state.hasMore || state.offset > 0) item("browse-page") { Body { BrowsePage(state, model) } }
                         if (state.route == ArchiveRoute.Search && state.rows.size == ArchiveBrowserModel.SEARCH_LIMIT) {
                             item("search-limit") { Body { Text(stringResource(R.string.archive_search_limit, ArchiveBrowserModel.SEARCH_LIMIT)) } }
                         }
@@ -270,6 +315,55 @@ internal fun ArchiveBrowserScreen(
             }
         }
     }
+}
+
+@Composable
+private fun BrowsePage(state: ArchiveBrowserState, model: ArchiveBrowserModel) {
+    if (state.offset > 0) FilledTonalButton(
+        model::previousPage, Modifier.fillMaxWidth().heightIn(min = 48.dp), enabled = !state.loading,
+    ) { Text(stringResource(R.string.archive_previous_page)) }
+    if (state.hasMore) FilledTonalButton(
+        model::loadMore, Modifier.fillMaxWidth().heightIn(min = 48.dp), enabled = !state.loading,
+    ) { Text(stringResource(R.string.archive_next_page)) }
+}
+
+@Composable
+private fun LibraryError(state: ArchiveBrowserState, model: ArchiveBrowserModel) {
+    if (state.libraryError || state.libraryReadError) Text(
+        stringResource(if (state.libraryError) R.string.library_storage_error else R.string.library_read_error),
+        color = MaterialTheme.colorScheme.error, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+    )
+    if (state.libraryReadError) TextButton(onClick = model::retryLoad, modifier = Modifier.heightIn(min = 48.dp)) {
+        Text(stringResource(R.string.archive_retry))
+    }
+}
+
+@Composable
+private fun PersonalCard(row: PersonalRow, model: ArchiveBrowserModel) {
+    Card(Modifier.fillMaxWidth().testTag("personal:${row.id.namespace.value}:${row.id.sourceKey}")) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(row.linked?.entry?.title ?: row.title, style = MaterialTheme.typography.titleMedium)
+            row.history?.let { HistoryMark(it) }
+            val linked = row.linked
+            if (linked == null || (row.history != null && !linked.hasMp3)) {
+                Text(stringResource(if (row.history == null) R.string.library_favourite_unavailable else R.string.library_episode_unavailable))
+            }
+            if (linked != null) {
+                TextButton(onClick = { model.open(linked) }, modifier = Modifier.heightIn(min = 48.dp)) {
+                    Text(stringResource(R.string.library_open))
+                }
+            }
+            TextButton(onClick = { model.removePersonal(row) }, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text(stringResource(if (row.history == null) R.string.library_remove_favourite else R.string.library_remove_history_entry))
+            }
+        }
+    }
+}
+
+@Composable
+private fun HistoryMark(history: ListeningHistory) {
+    if (history.completed) Text(stringResource(R.string.library_completed))
+    else if (history.positionMs > 0) Text(stringResource(R.string.library_saved_position, formatDuration(history.positionMs / 1_000)))
 }
 
 @Composable
@@ -402,10 +496,12 @@ private fun EpisodeDetail(
     row: ArchiveRow,
     playback: ArchivePlayerController?,
     player: ArchivePlayerState,
+    history: ListeningHistory?,
     openPlayer: () -> Unit,
 ) {
     val episode = row.entry as? Episode ?: return
     Section(episode.title)
+    history?.let { HistoryMark(it) }
     row.station?.let { Text(it) }
     row.programme?.let { Text(it) }
     Text(episode.broadcastTime?.local?.let(::formatLocal) ?: stringResource(R.string.archive_date_unknown))

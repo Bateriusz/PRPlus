@@ -37,6 +37,8 @@ import pl.prplus.archive.catalog.Episode
 import pl.prplus.archive.catalog.Programme
 import pl.prplus.archive.catalog.PublicRadioArchive
 import pl.prplus.archive.catalog.Station
+import pl.prplus.archive.library.ListeningLease
+import pl.prplus.archive.library.PersonalLibrary
 
 @OptIn(UnstableApi::class)
 class ArchivePlaybackService : MediaSessionService() {
@@ -44,26 +46,44 @@ class ArchivePlaybackService : MediaSessionService() {
     private var repository: ArchiveRepository? = null
     private var session: MediaSession? = null
     private lateinit var player: ExoPlayer
+    private var library: PersonalLibrary? = null
+    private var recorder: ListeningRecorder? = null
     private val source by lazy(::createArchiveMp3Source)
-    private var pendingSelection: ListenableFuture<SessionResult>? = null
+    private var pendingSelection: PlaySelection? = null
+    private var beforeCatalogueLookup: suspend (ArchiveId) -> Unit = {}
     private var tryRanges = true
     private var onServiceDestroyed: () -> Unit = {}
 
     override fun onCreate() {
         super.onCreate()
         onServiceDestroyed = capturePlaybackServiceDestroyObserver()
+        beforeCatalogueLookup = captureCatalogueLookupBarrier()
         setForegroundServiceTimeoutMs(30_000L)
         repository = openAppArchive(applicationContext)
         player = ExoPlayer.Builder(this)
             .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(), true)
             .setHandleAudioBecomingNoisy(true)
             .build()
+        library = try { openAppLibrary(applicationContext) } catch (_: Exception) { null }
+        recorder = library?.let { store ->
+            ListeningRecorder(player, store) { notice ->
+                this.session?.setSessionExtras(Bundle().apply { if (notice != null) putString(RESUME_NOTICE, notice.name) })
+            }
+        }
         val activity = PendingIntent.getActivity(
             this, 0, Intent(this, MainActivity::class.java).setAction(SHOW_PLAYER).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         val sessionPlayer = object : ForwardingPlayer(player) {
             override fun stop() = endPlayback()
+            override fun play() {
+                recorder?.explicitPlay()
+                player.play()
+            }
+            override fun setPlayWhenReady(playWhenReady: Boolean) {
+                if (playWhenReady) recorder?.explicitPlay()
+                player.playWhenReady = playWhenReady
+            }
         }
         session = MediaSession.Builder(this, sessionPlayer).setSessionActivity(activity).setCallback(Commands()).build()
     }
@@ -72,7 +92,8 @@ class ArchivePlaybackService : MediaSessionService() {
 
     override fun onDestroy() {
         scope.cancel()
-        pendingSelection?.cancel(false)
+        cancelPendingSelection()
+        recorder?.release()
         session?.release()
         session = null
         player.release()
@@ -87,7 +108,7 @@ class ArchivePlaybackService : MediaSessionService() {
             val own = controller.uid == applicationInfo.uid
             val system = controller.isTrusted || session.isMediaNotificationController(controller)
             if (!own && !system) return MediaSession.ConnectionResult.reject()
-            val commands = if (own) SessionCommands.Builder().add(PLAY_EPISODE).add(RETRY_PLAYBACK).add(STOP_PLAYBACK).build()
+            val commands = if (own) SessionCommands.Builder().add(PLAY_EPISODE).add(RETRY_PLAYBACK).add(STOP_PLAYBACK).add(FLUSH_LISTENING).build()
             else SessionCommands.Builder().build()
             return MediaSession.ConnectionResult.AcceptedResultBuilder(session, controller)
                 .setAvailableSessionCommands(commands)
@@ -102,6 +123,10 @@ class ArchivePlaybackService : MediaSessionService() {
             args: Bundle,
         ): ListenableFuture<SessionResult> {
             if (controller.uid != applicationInfo.uid) return result(SessionError.ERROR_PERMISSION_DENIED)
+            if (customCommand.customAction == FLUSH_LISTENING.customAction) {
+                recorder?.flush()
+                return result(SessionResult.RESULT_SUCCESS)
+            }
             if (customCommand.customAction == STOP_PLAYBACK.customAction) {
                 endPlayback()
                 return result(SessionResult.RESULT_SUCCESS)
@@ -117,11 +142,16 @@ class ArchivePlaybackService : MediaSessionService() {
                 ?.let { runCatching { ArchiveId(PublicRadioArchive.NAMESPACE, it) }.getOrNull() }
                 ?: return result(SessionError.ERROR_BAD_VALUE)
             val activeRepo = repository ?: return result(SessionError.ERROR_INVALID_STATE)
-            pendingSelection?.cancel(false)
+            cancelPendingSelection()
+            val store = library
             val done = SettableFuture.create<SessionResult>()
-            pendingSelection = done
+            // Reserve on the accepting command's turn, before any archive I/O.
+            val selection = PlaySelection(done, store?.reserveListening(key))
+            pendingSelection = selection
             scope.launch {
                 try {
+                    beforeCatalogueLookup(key)
+                    if (done.isCancelled) return@launch
                     val episode = activeRepo.entry(EntryKey(EntryKind.EPISODE, key)) as? Episode
                     val uri = episode?.let(PublicRadioArchive::resolveMp3)
                     if (episode == null || uri == null) {
@@ -133,13 +163,19 @@ class ArchivePlaybackService : MediaSessionService() {
                     if (done.isCancelled) return@launch
                     val mediaUri = uri.toString().toUri()
                     val current = player.currentMediaItem
-                    if (current?.mediaId == episode.id.sourceKey && current.localConfiguration?.uri == mediaUri) {
-                        if (player.playerError != null) restartFailedItem()
-                        else if (player.playbackState == Player.STATE_ENDED) {
-                            player.setMediaSource(source.create(current, allowSeek = tryRanges))
-                            player.prepare()
-                        }
-                    } else {
+                    val sameItem = current?.mediaId == episode.id.sourceKey && current.localConfiguration?.uri == mediaUri
+                    val ended = player.playbackState == Player.STATE_ENDED
+                    val ticket = selection.ticket
+                    if (ticket != null && store != null && (!sameItem || ended || recorder?.currentLeaseRevoked() == true)) {
+                        recorder?.flush()
+                        val saved = store.bindListening(ticket, episode.title, restore = !sameItem)
+                        if (done.isCancelled) return@launch
+                        // This ticket may already be revoked. Keep its non-writing
+                        // identity so only a later explicit Play can re-arm it.
+                        recorder?.begin(ticket, episode.title, saved)
+                        selection.ticket = null
+                    }
+                    if (!sameItem) {
                         tryRanges = true
                         val item = MediaItem.Builder().setMediaId(episode.id.sourceKey).setUri(mediaUri)
                             .setMimeType(MimeTypes.AUDIO_MPEG)
@@ -152,6 +188,11 @@ class ArchivePlaybackService : MediaSessionService() {
                             ).build()
                         player.setMediaSource(source.create(item))
                         player.prepare()
+                    } else if (ended || ticket?.revoked == true) {
+                        player.setMediaSource(source.create(checkNotNull(current), allowSeek = tryRanges))
+                        player.prepare()
+                    } else if (player.playerError != null) {
+                        restartFailedItem()
                     }
                     player.play()
                     done.set(SessionResult(SessionResult.RESULT_SUCCESS))
@@ -160,15 +201,30 @@ class ArchivePlaybackService : MediaSessionService() {
                     throw cancelled
                 } catch (_: Exception) {
                     done.set(SessionResult(SessionError.ERROR_UNKNOWN))
+                } finally {
+                    selection.ticket?.let { store?.cancelReservation(it) }
+                    selection.ticket = null
+                    if (pendingSelection === selection) pendingSelection = null
                 }
             }
             return done
         }
     }
 
-    private fun endPlayback() {
-        pendingSelection?.cancel(false)
+    private class PlaySelection(val result: SettableFuture<SessionResult>, var ticket: ListeningLease?)
+
+    private fun cancelPendingSelection() {
+        val previous = pendingSelection ?: return
         pendingSelection = null
+        previous.result.cancel(false)
+        previous.ticket?.let { library?.cancelReservation(it) }
+        previous.ticket = null
+    }
+
+    private fun endPlayback() {
+        cancelPendingSelection()
+        // Snapshot the active ID and position before stop resets the raw player.
+        recorder?.finish()
         // Use the underlying player, not the session wrapper that invokes this method.
         player.stop()
         player.clearMediaItems()
@@ -181,6 +237,7 @@ class ArchivePlaybackService : MediaSessionService() {
         val current = player.currentMediaItem ?: return
         if (player.playerError?.playbackIssue() == PlaybackIssue.NO_SEEK) {
             tryRanges = false
+            recorder?.restartSequential()
             player.setMediaSource(source.create(current, allowSeek = tryRanges))
         }
         player.prepare()
@@ -200,5 +257,6 @@ internal const val EPISODE_KEY = "episodeId"
 internal val PLAY_EPISODE = SessionCommand("pl.prplus.archive.PLAY_INDEXED_EPISODE", Bundle.EMPTY)
 internal val RETRY_PLAYBACK = SessionCommand("pl.prplus.archive.RETRY_PLAYBACK", Bundle.EMPTY)
 internal val STOP_PLAYBACK = SessionCommand("pl.prplus.archive.STOP_PLAYBACK", Bundle.EMPTY)
+internal val FLUSH_LISTENING = SessionCommand("pl.prplus.archive.FLUSH_LISTENING", Bundle.EMPTY)
 
 private fun result(code: Int): ListenableFuture<SessionResult> = Futures.immediateFuture(SessionResult(code))

@@ -94,4 +94,27 @@
     <string name="player_unsupported">Nie udało się odczytać pliku jako MP3.</string>
     <string name="player_shift_failed">Źródło nie pozwoliło przewinąć nagrania. Ponów, aby spróbować od początku.</string>
     <string name="player_unknown_error">Nie udało się odtworzyć nagrania. Możesz ponowić próbę.</string>
+
+    <string name="library_favourites">Ulubione audycje</string>
+    <string name="library_history">Historia słuchania</string>
+    <string name="library_empty_favourites">Nie masz jeszcze ulubionych audycji.</string>
+    <string name="library_empty_history">Nie ma jeszcze odsłuchanych odcinków.</string>
+    <string name="library_add_favourite">Dodaj do ulubionych</string>
+    <string name="library_remove_favourite">Usuń z ulubionych</string>
+    <string name="library_clear_favourites">Wyczyść ulubione</string>
+    <string name="library_clear_favourites_explain">Usuniesz wszystkie ulubione audycje z tego urządzenia.</string>
+    <string name="library_clear_history">Wyczyść historię</string>
+    <string name="library_clear_history_explain">Usuniesz historię słuchania oraz zapisane pozycje odtwarzania na tym urządzeniu.</string>
+    <string name="library_remove_history_entry">Usuń z historii</string>
+    <string name="library_clear_confirm">Wyczyść</string>
+    <string name="library_cancel">Anuluj</string>
+    <string name="library_open">Otwórz</string>
+    <string name="library_favourite_unavailable">Tej audycji nie ma obecnie w katalogu. Nadal możesz usunąć ją z ulubionych.</string>
+    <string name="library_episode_unavailable">Odcinek nie jest obecnie dostępny do odtwarzania.</string>
+    <string name="library_completed">Odsłuchano. Następne odtworzenie od początku.</string>
+    <string name="library_saved_position">Zapisana pozycja: %1$s</string>
+    <string name="library_restart_no_seek">Źródło nie pozwala wznowić od zapisanej pozycji. Odtwarzanie rozpoczęto od początku.</string>
+    <string name="library_restart_changed">Odcinek zmienił długość lub zapisana pozycja jest zbyt blisko końca. Odtwarzanie rozpoczęto od początku.</string>
+    <string name="library_read_error">Nie udało się odczytać lokalnej biblioteki. Katalog i odtwarzanie są nadal dostępne.</string>
+    <string name="library_storage_error">Nie udało się zapisać zmian w lokalnej bibliotece.</string>
 </resources>

@@ -1,7 +1,9 @@
 package pl.prplus.archive.playback
 
 import android.content.Context
+import pl.prplus.archive.catalog.ArchiveId
 import pl.prplus.archive.catalog.ArchiveRepository
+import pl.prplus.archive.library.PersonalLibraries
 
 /** Private, in-process seam for instrumentation. This type is absent from the release APK. */
 internal object LocalPlaybackFixture {
@@ -9,6 +11,7 @@ internal object LocalPlaybackFixture {
         val source: ArchiveMp3Source,
         val databaseName: String,
         val onServiceDestroyed: () -> Unit = {},
+        val beforeCatalogueLookup: suspend (ArchiveId) -> Unit = {},
     )
 
     @Volatile
@@ -23,3 +26,11 @@ internal fun openAppArchive(context: Context): ArchiveRepository =
 
 internal fun capturePlaybackServiceDestroyObserver(): () -> Unit =
     LocalPlaybackFixture.configuration?.onServiceDestroyed ?: {}
+
+internal fun libraryNameForTest(databaseName: String) = "$databaseName-personal"
+
+internal fun openAppLibrary(context: Context) =
+    PersonalLibraries.get(context, LocalPlaybackFixture.configuration?.let { libraryNameForTest(it.databaseName) } ?: PersonalLibraries.NAME)
+
+internal fun captureCatalogueLookupBarrier(): suspend (ArchiveId) -> Unit =
+    LocalPlaybackFixture.configuration?.beforeCatalogueLookup ?: {}
