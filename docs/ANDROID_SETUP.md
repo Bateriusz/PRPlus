@@ -27,40 +27,70 @@ channels without supporting older variants. The identifier `pl.prplus.archive`
 is a provisional namespace and application ID, not a claim of official
 affiliation; review branding and distribution separately before release.
 
-Install **Android SDK Platform 36**, **Build Tools 35.0.0**, and **Platform
-Tools** in the Android Studio SDK Manager. For a headless install, use official
-[SDK Command-Line Tools][sdkmanager], review the SDK licenses, then install
-`platforms;android-36`, `build-tools;35.0.0`, and `platform-tools` with
-`sdkmanager`. Set `ANDROID_HOME` to that SDK and `JAVA_HOME` to the chosen JDK
-for command-line builds (or let Android Studio write the ignored
-`local.properties`). The first build needs network access to the Gradle
-distribution, plugin repositories and Maven dependencies; no service account
-or radio network is required.
+Set `ANDROID_HOME` to your SDK root and `JAVA_HOME` to your JDK installation
+for command-line builds. If you only use Android Studio, its SDK settings can
+write the ignored `local.properties`. Install **Android SDK Platform 36**,
+**Build Tools 35.0.0**, and **Platform Tools** in Android Studio's SDK Manager,
+or use the headless commands below. For headless installs, first unpack the
+official [SDK Command-Line Tools][sdkmanager] into the SDK under
+`cmdline-tools/latest`. Substitute the installed directory if it is named
+after a version instead. These commands use full SDK tool paths, so neither
+tool has to be on `PATH`. The first build needs access to the Gradle
+distribution and dependency repositories, not to Polish Radio.
 
-## Linux
+## Linux (Bash)
 
-```sh
-./gradlew :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
-./gradlew :app:assembleDebugAndroidTest
-./gradlew :app:connectedDebugAndroidTest  # after a device is visible to adb
+For a headless SDK install, set the paths to match your machine, review the
+SDK licenses and install the required packages:
+
+```bash
+export ANDROID_HOME="/path/to/your/android-sdk"
+export JAVA_HOME="/path/to/your/jdk"
+"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" --licenses
+"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" \
+  "platforms;android-36" "build-tools;35.0.0" "platform-tools"
 ```
 
-## Windows PowerShell
+From the repository root:
+
+```bash
+./gradlew :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
+./gradlew :app:assembleDebugAndroidTest
+"$ANDROID_HOME/platform-tools/adb" devices
+./gradlew :app:connectedDebugAndroidTest  # requires a connected device or running emulator
+"$ANDROID_HOME/platform-tools/adb" install -r app/build/outputs/apk/debug/app-debug.apk
+```
+
+## Windows (PowerShell)
+
+For a headless SDK install, set the paths to match your machine, review the
+SDK licenses and install the required packages:
+
+```powershell
+$env:ANDROID_HOME = "C:\path\to\your\android-sdk"
+$env:JAVA_HOME = "C:\path\to\your\jdk"
+& "$env:ANDROID_HOME\cmdline-tools\latest\bin\sdkmanager.bat" "--sdk_root=$env:ANDROID_HOME" --licenses
+& "$env:ANDROID_HOME\cmdline-tools\latest\bin\sdkmanager.bat" "--sdk_root=$env:ANDROID_HOME" "platforms;android-36" "build-tools;35.0.0" "platform-tools"
+```
+
+From the repository root:
 
 ```powershell
 .\gradlew.bat :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
 .\gradlew.bat :app:assembleDebugAndroidTest
-.\gradlew.bat :app:connectedDebugAndroidTest
+& "$env:ANDROID_HOME\platform-tools\adb.exe" devices
+.\gradlew.bat :app:connectedDebugAndroidTest  # requires a connected device or running emulator
+& "$env:ANDROID_HOME\platform-tools\adb.exe" install -r app\build\outputs\apk\debug\app-debug.apk
 ```
 
 To run the app, create and start an Android emulator (prefer API 36) or connect
-an API 26+ device with debugging enabled, confirm `adb devices` shows it as
-`device`, and use Android Studio **Run > Run 'app'**. The same debug APK is
-written to `app/build/outputs/apk/debug/app-debug.apk`; it can be installed
-with `adb install -r app/build/outputs/apk/debug/app-debug.apk`. The
-instrumentation smoke test launches the real activity and checks its accessible,
-Polish archive heading and honest unconfigured state. The app has no Internet
-permission, live source, credentials, or persistent audio.
+an API 26+ device with debugging enabled. Check the device appears with state
+`device` in the relevant `adb devices` command above. Use Android Studio
+**Run > Run 'app'**, or install the debug APK using the command above and open
+PRPlus from the launcher. The instrumentation smoke test launches the real
+activity and checks its accessible, Polish archive heading and honest
+unconfigured state. The app has no Internet permission, live source,
+credentials, or persistent audio.
 
 ## Wrapper provenance and updating
 
