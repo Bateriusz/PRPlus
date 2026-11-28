@@ -17,11 +17,17 @@ Studio IDE, broadcaster service, accounts or credentials.
 Both jobs use standard GitHub-hosted `ubuntu-24.04` x86_64 runners. The
 instrumented job requires `/dev/kvm` and passes `-accel on`; it never silently
 falls back to slow software emulation. The job grants the current runner user
-access only to that device when needed. Boot readiness requires Android's
+access only to that device when needed. The Ubuntu-hosted instrumentation job
+also ensures that [Noble's `libpulse0`](https://packages.ubuntu.com/en/noble/libs/libpulse0)
+client library is present: the pinned emulator links `libpulse.so.0` even
+in headless no-audio mode. It installs only that package and its dependencies
+from the runner's signed Ubuntu sources when missing, with a five-minute
+step cap, and records the installed OS package version in `emulator-runtime.log`.
+No audio server is installed by this step. Boot readiness requires Android's
 boot-complete property and a responsive package manager; the test suite then
 installs the app/test APKs through the Android Gradle Plugin. Provisioning,
 boot, Gradle commands, diagnostic reads and both jobs have time bounds. The 35-minute build and
-55-minute instrumentation job caps leave time to collect and upload artifacts
+60-minute instrumentation job caps leave time to collect and upload artifacts
 even if a phase reaches its own timeout.
 
 ### Pinned versions
@@ -87,7 +93,7 @@ Do not require production endpoints, private credentials or copyrighted audio fo
 On each Actions run, open the job summary, then **Artifacts**. The upload steps
 run after failure as well as success if the run was not cancelled; artifact
 retention is 14 days. If a prerequisite fails before any reports exist, use
-`toolchain.log` and the Actions step log. Action links and exact green/red/final
+`toolchain.log`, `emulator-runtime.log` (for the device job), and the Actions step log. Action links and exact green/red/final
 runs belong in the PR verification section. Do not use an old green run to
 approve a changed head.
 

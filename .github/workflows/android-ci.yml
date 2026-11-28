@@ -52,11 +52,29 @@ jobs:
   android-instrumentation:
     name: android-instrumentation
     runs-on: ubuntu-24.04
-    timeout-minutes: 55
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Provision Ubuntu 24.04 emulator runtime
+        timeout-minutes: 5
+        run: |
+          mkdir -p "$RUNNER_TEMP/prplus-ci"
+          {
+            if [[ "$(dpkg-query -W -f='${db:Status-Status}' libpulse0 2>/dev/null || true)" != installed ]]; then
+              # Only Ubuntu's signed Noble sources, not third-party runner repositories.
+              source=/etc/apt/sources.list.d/ubuntu.sources
+              test -r "$source" || exit $?
+              apt=(apt-get -o "Dir::Etc::sourcelist=$source" -o Dir::Etc::sourceparts=-
+                   -o Acquire::Retries=1 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20)
+              sudo -n timeout --kill-after=5s 110s "${apt[@]}" update --error-on=any || exit $?
+              sudo -n env DEBIAN_FRONTEND=noninteractive timeout --kill-after=5s 130s \
+                "${apt[@]}" -o Dpkg::Lock::Timeout=15 install -y --no-install-recommends libpulse0 || exit $?
+            fi
+            dpkg-query -W -f='${binary:Package}=${Version}\n' libpulse0 || exit $?
+            ldconfig -p | grep -F 'libpulse.so.0'
+          } 2>&1 | tee "$RUNNER_TEMP/prplus-ci/emulator-runtime.log"
       - name: Install and verify pinned Android emulator toolchain
         timeout-minutes: 10
         run: |
