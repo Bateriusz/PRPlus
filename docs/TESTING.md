@@ -86,6 +86,8 @@ without a device, run `python3 -B -m unittest discover -s ci -p 'test_*.py'`.
 - Live-source probes: separate optional PRP-9 workflow; limited authorized sample including both references, classify upstream outages/drift and catalogue coverage signals; never required for PR build/test gates.
 - MVP acceptance: verify both Rocka klasyka według Wiernika and Strefa Dread through the real authorized index and playback path, along with unrelated programmes. Compare index coverage to PRP-1/PRP-4 enumeration evidence and disclose gaps. Use synthetic metadata/audio fixtures for deterministic CI, not copied broadcasts.
 
+See [archived playback and physical checklist](PLAYBACK.md) for the original test-only MP3, loopback TLS fixture, and Play/service validation.
+
 Do not require production endpoints, private credentials or copyrighted audio for deterministic tests.
 
 ## Failure diagnostics and review

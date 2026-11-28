@@ -9,7 +9,7 @@ import tempfile
 import xml.etree.ElementTree as ET
 import zlib
 
-UI_IMAGES = ("home.png", "link-preview.png", "programme-complete.png")
+UI_IMAGES = ("home.png", "link-preview.png", "programme-complete.png", "player.png", "mini-player.png")
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 
 

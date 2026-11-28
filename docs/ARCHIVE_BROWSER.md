@@ -38,8 +38,9 @@ come from the existing original theme and icon.
   explicit and preserve saved data and source backoff. Leaving the app
   cancels network work, leaving committed checkpoints intact.
 - **Details/player:** show source metadata and whether a public MP3 locator
-  was declared. The player entry is disabled until #6; no audio is requested,
-  played, written or rehosted by this UI.
+  was declared. Tapping *Odtwórz* starts the [archive player](PLAYBACK.md).
+  Browsing, preview, and import never request audio; playback is direct
+  HTTPS streaming without recording storage or rehosting.
 - **Navigation and accessibility:** system Back and labelled on-screen Back
   retain query, page and per-screen scroll. Screen headings, text labels,
   48dp+ touch targets, UI that wraps with font size and system colour schemes

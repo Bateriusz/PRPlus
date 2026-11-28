@@ -31,7 +31,12 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
@@ -55,6 +60,12 @@ import pl.prplus.archive.catalog.IndexCoverage
 import pl.prplus.archive.catalog.IndexStatus
 import pl.prplus.archive.catalog.Programme
 import pl.prplus.archive.catalog.SourceFailure
+import pl.prplus.archive.playback.ArchiveMiniPlayer
+import pl.prplus.archive.playback.ArchivePlayerController
+import pl.prplus.archive.playback.ArchivePlayerState
+import pl.prplus.archive.playback.FullArchivePlayer
+import pl.prplus.archive.playback.PlayerPanelRequest
+import pl.prplus.archive.playback.PlayerPhase
 import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneId
@@ -63,9 +74,27 @@ import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun ArchiveBrowserScreen(model: ArchiveBrowserModel) {
+internal fun ArchiveBrowserScreen(
+    model: ArchiveBrowserModel,
+    playback: ArchivePlayerController? = null,
+    playerPanel: PlayerPanelRequest = PlayerPanelRequest(),
+) {
     val state by model.state.collectAsState()
     val holder = rememberSaveableStateHolder()
+    val player = playback?.state?.collectAsState()?.value ?: ArchivePlayerState()
+    var fullPlayer by rememberSaveable { mutableStateOf(false) }
+    var consumedOpening by rememberSaveable { mutableIntStateOf(0) }
+    LaunchedEffect(playerPanel) {
+        if (playerPanel.revision > consumedOpening) {
+            consumedOpening = playerPanel.revision
+            fullPlayer = playerPanel.show
+        }
+    }
+    if (fullPlayer && playback != null) {
+        BackHandler { fullPlayer = false }
+        FullArchivePlayer(player, playback, close = { fullPlayer = false })
+        return
+    }
     val keyboard = LocalSoftwareKeyboardController.current
     val focus = LocalFocusManager.current
     BackHandler(state.route != ArchiveRoute.Home, model::back)
@@ -89,6 +118,11 @@ internal fun ArchiveBrowserScreen(model: ArchiveBrowserModel) {
                     }
                 },
             )
+        },
+        bottomBar = {
+            if (player.episodeId != null && playback != null) {
+                ArchiveMiniPlayer(player, playback, open = { fullPlayer = true })
+            }
         },
     ) { padding ->
         holder.SaveableStateProvider("${state.route.key}:${state.offset}") {
@@ -152,7 +186,12 @@ internal fun ArchiveBrowserScreen(model: ArchiveBrowserModel) {
                     ArchiveScreenKind.EPISODE -> item("detail") {
                         Body {
                             StatusErrors(state, model)
-                            state.detail?.let { EpisodeDetail(it) }
+                            state.detail?.let { row ->
+                                EpisodeDetail(
+                                    row, playback, player,
+                                    openPlayer = { fullPlayer = true },
+                                )
+                            }
                             if (state.detail == null && !state.loading && !state.listError) {
                                 Text(stringResource(R.string.archive_not_found))
                             }
@@ -359,7 +398,12 @@ private fun CatalogueRow(row: ArchiveRow, model: ArchiveBrowserModel) {
 }
 
 @Composable
-private fun EpisodeDetail(row: ArchiveRow) {
+private fun EpisodeDetail(
+    row: ArchiveRow,
+    playback: ArchivePlayerController?,
+    player: ArchivePlayerState,
+    openPlayer: () -> Unit,
+) {
     val episode = row.entry as? Episode ?: return
     Section(episode.title)
     row.station?.let { Text(it) }
@@ -370,9 +414,31 @@ private fun EpisodeDetail(row: ArchiveRow) {
     if (presenters.isNotEmpty()) Text(stringResource(R.string.archive_presenters, presenters.joinToString(", ")))
     Text(stringResource(if (row.hasMp3) R.string.archive_mp3 else R.string.archive_no_mp3))
     if (row.hasMp3) {
-        Text(stringResource(R.string.archive_mp3_note))
-        Button(onClick = {}, enabled = false, modifier = Modifier.heightIn(min = 48.dp).testTag("playback-entry")) {
-            Text(stringResource(R.string.archive_play))
+        val active = player.episodeId == episode.id.sourceKey
+        Button(
+            onClick = {
+                when {
+                    !active || player.phase == PlayerPhase.ENDED -> {
+                        playback?.play(episode.id.sourceKey)
+                        openPlayer()
+                    }
+                    player.phase == PlayerPhase.ERROR -> openPlayer()
+                    else -> playback?.toggle()
+                }
+            },
+            enabled = player.connected,
+            modifier = Modifier.heightIn(min = 48.dp).testTag("playback-entry"),
+        ) {
+            val label = when {
+                active && player.phase == PlayerPhase.ERROR -> R.string.player_title
+                active && player.playRequested && player.phase != PlayerPhase.ENDED -> R.string.player_pause
+                else -> R.string.archive_play
+            }
+            Text(stringResource(label))
+        }
+        if (player.connectionFailed && playback != null) {
+            Text(stringResource(R.string.player_connection_error), color = MaterialTheme.colorScheme.error)
+            TextButton(onClick = playback::connect) { Text(stringResource(R.string.archive_retry)) }
         }
     }
 }

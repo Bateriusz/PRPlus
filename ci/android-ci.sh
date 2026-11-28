@@ -167,7 +167,7 @@ timeout --kill-after=20s 12m "${gradle[@]}" \
 phase=ui-evidence
 mkdir -p "$root/ui-screenshots"
 missing=0
-for image in home link-preview programme-complete; do
+for image in home link-preview programme-complete player mini-player; do
     output="$root/ui-screenshots/$image.png"
     if timeout 10s "${adb[@]}" exec-out run-as pl.prplus.archive cat "files/prplus-ui-$image.png" \
         > "$output.part" 2>> "$root/ui-screenshots/export.log" &&

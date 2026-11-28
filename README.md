@@ -14,9 +14,9 @@ PRPlus does not cover live radio, audio rehosting, mandatory accounts, music rec
 
 ## Project status
 
-The [public catalogue pilot](docs/ARCHIVE_PUBLIC.md) observes official programme pages and verifies sampled public MP3 file paths for both reference programmes. It is opt-in, does not play or save recordings, and cannot prove exhaustive archive coverage. The [Polish browsing and link-import UI](docs/ARCHIVE_BROWSER.md) contacts Polish Radio only after explicit foreground confirmation. Deterministic CI uses synthetic fixtures.
+The [public catalogue pilot](docs/ARCHIVE_PUBLIC.md) observes official programme pages and verifies sampled public MP3 file paths for both reference programmes. It is opt-in, does not play or save recordings, and cannot prove exhaustive archive coverage. The [Polish browsing and link-import UI](docs/ARCHIVE_BROWSER.md) contacts Polish Radio only after explicit foreground confirmation. The [archive player](docs/PLAYBACK.md) streams a selected indexed MP3 directly from the public HTTPS media host after an explicit Play action. Deterministic CI uses synthetic fixtures.
 
-The app uses Kotlin, Jetpack Compose, Material 3 and Gradle Kotlin DSL. The metadata catalogue uses SQLite FTS and OkHttp (HTTPS only). Media3 is planned for playback. Android CI builds the app and runs tests on a pinned Android emulator.
+The app uses Kotlin, Jetpack Compose, Material 3 and Gradle Kotlin DSL. The metadata catalogue uses SQLite FTS and OkHttp (HTTPS only). Media3 owns audio playback, the media session and the foreground notification. Android CI builds the app and runs tests on a pinned Android emulator.
 
 ## Development
 
@@ -25,6 +25,7 @@ The app uses Kotlin, Jetpack Compose, Material 3 and Gradle Kotlin DSL. The meta
 - [Archive storage and search](docs/ARCHIVE_OFFLINE.md)
 - [Public archive metadata pilot and coverage evidence](docs/ARCHIVE_PUBLIC.md)
 - [Roadmap and backlog](docs/ROADMAP.md)
+- [Archived MP3 playback](docs/PLAYBACK.md)
 - [Testing and CI](docs/TESTING.md)
 - [Contributor and agent instructions](AGENTS.md)
 - [Open issues](https://github.com/Bateriusz/PRPlus/issues)
