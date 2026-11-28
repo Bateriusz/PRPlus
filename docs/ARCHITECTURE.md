@@ -1,6 +1,6 @@
 # Architecture — initial direction
 
-This is a proposal, not a description of implemented code. Finalize the source decision in PRP-1 and toolchain in PRP-2.
+The initial scaffold implements only a Compose launcher screen and theme. The following components are proposals, not claims of implemented code. See the [PRP-1 source decision](research/polish-radio-archive.md) and [pinned Android setup](ANDROID_SETUP.md).
 
 ## System boundary
 
@@ -35,7 +35,7 @@ Arrows to source systems are conditional on research/authorization. Local reposi
 - **Playback:** AndroidX Media3 ExoPlayer hosted in MediaSessionService, controlled through MediaController; audio focus, media notification, lifecycle, interruptions and resume handled centrally.
 - **Test seams:** Injectable source/repository/clock where appropriate; synthetic fixtures, local HTTP/MockWebServer, fake catalog for UI and real playback instrumentation.
 
-Start with a single app Gradle module and logical packages; split only when justified. Select compatible stable SDK/JDK/AGP/Kotlin/Compose/Gradle versions in PRP-2, record rationale and pin versions including wrapper checksum. Keep application ID provisional until release decisions.
+The scaffold starts with one `:app` module: `pl.prplus.archive` is the launcher boundary, `ui` contains the Compose screen and `ui.theme` the visual theme. Add `catalog`, `playback` and `library` packages when those responsibilities have real implementations. Keep source, player and personal storage out of the UI; do not add empty modules or dependencies before they are used. The application ID remains provisional.
 
 ## Backend decision
 

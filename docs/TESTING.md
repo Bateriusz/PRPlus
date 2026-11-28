@@ -1,6 +1,6 @@
 # Testing and CI plan
 
-Status: proposed infrastructure; no CI workflow or test execution exists yet. Implement in PRP-3, after the Android Studio scaffold in PRP-2.
+Status: the Android scaffold includes JVM and device smoke tests. See [Android setup](ANDROID_SETUP.md) for local commands. The CI workflow and diagnostics below are still proposed for PRP-3.
 
 ## Required PR checks
 
