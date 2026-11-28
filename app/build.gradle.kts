@@ -52,6 +52,12 @@ android {
     }
 }
 
+// This APK is never distributed through Play. Omit its per-build encrypted
+// Play SDK inventory so identical inputs can produce identical APK bytes.
+androidComponents.beforeVariants(androidComponents.selector().withBuildType("candidate")) {
+    it.dependenciesInfo.includeInApk = false
+}
+
 androidComponents.onVariants(androidComponents.selector().withBuildType("candidate")) { variant ->
     variant.outputs.forEach {
         it.versionName.set(testerVersion.getProperty("versionName"))

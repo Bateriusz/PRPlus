@@ -63,8 +63,13 @@ delivering the candidate must privately supply the independently known whole
 APK digest and signer fingerprint for the tester to compare. No private
 key is part of the bundle.
 
-Rebuild with the same commit, tools and non-production signing identity when
-checking content reproducibility. A different debug/owner certificate
+Rebuild in a second clean clone with the same commit, tools and
+non-production signing identity, then compare the complete APK bytes
+(`cmp first.apk second.apk`). The candidate (only) opts out of the Android
+Gradle Plugin's [encrypted Play dependency block](https://developer.android.com/build/dependencies#dependency-info),
+which otherwise varies between identical no-cache builds. The dependency
+versions, v2 APK signature and default debug/release variant policies are
+unchanged. A different debug/owner certificate
 changes APK bytes and is not update-compatible. A checksum is for the
 specific candidate you actually install, not a guarantee that arbitrary
 SDK/JDK/host combinations or another user's debug key emit identical bytes.
