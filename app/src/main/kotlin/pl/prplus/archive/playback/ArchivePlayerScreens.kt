@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -47,7 +48,9 @@ internal fun ArchiveMiniPlayer(state: ArchivePlayerState, playback: ArchivePlaye
         tonalElevation = 4.dp,
         modifier = Modifier.fillMaxWidth().testTag("archive-mini-player"),
     ) {
-        Column(Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
+        // The custom bottom bar must include its own system navigation inset.
+        // Scaffold will account for its full measured height only while it is present.
+        Column(Modifier.navigationBarsPadding().padding(horizontal = 12.dp, vertical = 4.dp)) {
             Text(
                 state.title.ifBlank { stringResource(R.string.player_title) },
                 maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -58,10 +61,13 @@ internal fun ArchiveMiniPlayer(state: ArchivePlayerState, playback: ArchivePlaye
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                TextButton(onClick = open, modifier = Modifier.heightIn(min = 48.dp)) {
+                TextButton(onClick = open, modifier = Modifier.heightIn(min = 48.dp).testTag("archive-mini-open")) {
                     Text(stringResource(R.string.player_open))
                 }
-                TextButton(onClick = playback::toggle, enabled = state.connected, modifier = Modifier.heightIn(min = 48.dp)) {
+                TextButton(
+                    onClick = playback::toggle, enabled = state.connected,
+                    modifier = Modifier.heightIn(min = 48.dp).testTag("archive-mini-toggle"),
+                ) {
                     Text(stringResource(state.toggleLabel()))
                 }
             }

@@ -11,10 +11,15 @@ import android.os.Build
 import android.os.Bundle
 import android.os.ParcelFileDescriptor
 import android.os.PowerManager
+import android.os.SystemClock
+import android.view.InputDevice
+import android.view.MotionEvent
 import androidx.annotation.OptIn
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -23,6 +28,8 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.Lifecycle
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
@@ -40,6 +47,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import pl.prplus.archive.MainActivity
+import pl.prplus.archive.R
 import pl.prplus.archive.catalog.ArchiveId
 import pl.prplus.archive.catalog.ArchiveMedia
 import pl.prplus.archive.catalog.ArchiveReply
@@ -101,8 +109,12 @@ class PlaybackServiceUiTest {
                     } finally { onMain { controller.release() } }
                     compose.onNodeWithText("Wstecz").performClick()
                     compose.onNodeWithTag("archive-mini-player").assertIsDisplayed()
+                    tapMiniPlayerControl(activity, "archive-mini-toggle")
+                    awaitMiniToggleLabel(context.getString(R.string.archive_play))
+                    tapMiniPlayerControl(activity, "archive-mini-toggle")
+                    awaitMiniToggleLabel(context.getString(R.string.player_pause))
                     saveUiScreenshot("mini-player")
-                    compose.onNodeWithText("Otwórz odtwarzacz").performClick()
+                    tapMiniPlayerControl(activity, "archive-mini-open")
                     compose.onNodeWithTag("archive-full-player").assertIsDisplayed()
                     assertEquals(listOf(LoopbackMp3.PATH to 0L), fixture.requests.toList())
 
@@ -234,6 +246,43 @@ class PlaybackServiceUiTest {
                 eventually { onMain { controller.currentMediaItem == null } }
             } finally {
                 onMain { controller.release() }
+            }
+        }
+    }
+
+    private fun awaitMiniToggleLabel(label: String) {
+        compose.waitUntil(5_000) {
+            compose.onAllNodes(hasTestTag("archive-mini-toggle") and hasText(label)).fetchSemanticsNodes().isNotEmpty()
+        }
+    }
+
+    private fun tapMiniPlayerControl(activity: ActivityScenario<MainActivity>, tag: String) {
+        var navigableArea: Rect? = null
+        activity.onActivity { current ->
+            val decor = current.window.decorView
+            val navigation = checkNotNull(ViewCompat.getRootWindowInsets(decor))
+                .getInsets(WindowInsetsCompat.Type.navigationBars())
+            val (x, y) = IntArray(2).also(decor::getLocationOnScreen)
+            navigableArea = Rect(
+                (x + navigation.left).toFloat(), (y + navigation.top).toFloat(),
+                (x + decor.width - navigation.right).toFloat(), (y + decor.height - navigation.bottom).toFloat(),
+            )
+        }
+
+        val node = compose.onNodeWithTag(tag).assertIsDisplayed().fetchSemanticsNode()
+        val hit = node.touchBoundsInRoot.translate(node.positionOnScreen - node.positionInRoot)
+        val safe = checkNotNull(navigableArea)
+        assertTrue("Mini-player touch bounds $hit cross the system navigation area; safe area is $safe",
+            !hit.isEmpty && hit.left >= safe.left && hit.top >= safe.top && hit.right <= safe.right && hit.bottom <= safe.bottom)
+        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+        val down = SystemClock.uptimeMillis()
+        for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+            val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, hit.center.x, hit.center.y, 0)
+            try {
+                event.source = InputDevice.SOURCE_TOUCHSCREEN
+                assertTrue("Could not inject a screen touch on $tag", automation.injectInputEvent(event, true))
+            } finally {
+                event.recycle()
             }
         }
     }

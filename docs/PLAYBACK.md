@@ -66,7 +66,10 @@ and typed errors can be explicitly retried. The service/UI test verifies
 the normal episode Play entry, media metadata, notification, HOME, and
 platform pause while screen-off/resume on the supported emulator. Independent
 in-app End and standard platform Stop scenarios verify actual service
-destruction after HOME, before test cleanup. The CI
+destruction after HOME, before test cleanup. The mini-player test compares the
+controls' touchable bounds to the device navigation insets and uses screen-level
+touches to pause, resume and open; semantics-only clicks would not catch a
+system navigation overlay. The CI
 diagnostics carry the synthetic player and mini-player screenshots.
 
 Original fixture reproducibility (FFmpeg with libmp3lame; local test assets
