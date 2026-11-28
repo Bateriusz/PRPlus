@@ -47,22 +47,6 @@ class ArchiveRepository(
     internal suspend fun programmeEpisodeCount(programme: ArchiveId): Long =
         withContext(io) { database.programmeEpisodeCount(programme) }
 
-    internal suspend fun artwork(id: ArchiveId): ProgrammeArtwork? = withContext(io) { database.programmeArtwork(id) }
-
-    internal suspend fun artworkScan(namespace: ArchiveNamespace): ArtworkBackfill = withContext(io) { database.artworkScan(namespace) }
-
-    internal suspend fun beginArtworkScan(namespace: ArchiveNamespace, restart: Boolean): ArtworkBackfill =
-        withContext(io) { database.beginArtworkScan(namespace, restart, now()) }
-
-    internal suspend fun nextArtworkTarget(scan: ArtworkBackfill): ArtworkTarget? =
-        withContext(io) { database.nextArtworkTarget(scan) }
-
-    internal suspend fun updateArtworkScan(expected: ArtworkBackfill, next: ArtworkBackfill, art: ProgrammeArtwork?): ArtworkBackfill =
-        withContext(io) {
-            val scope = currentCoroutineContext()
-            database.updateArtworkScan(expected, next, art, now(), scope::ensureActive)
-        }
-
     suspend fun entry(key: EntryKey): ArchiveEntry? = withContext(io) { database.entry(key) }
 
     suspend fun entries(
@@ -128,10 +112,8 @@ class ArchiveRepository(
                 is ArchiveReply.Page -> {
                     expected = try {
                         validate(response, expected)
-                        val accepted = database.apply(expected, response, now(), scoped?.programmeRoute, coroutine::ensureActive)
+                        database.apply(expected, response, now(), scoped?.programmeRoute, coroutine::ensureActive)
                             ?: return@withContext database.status(namespace, checkpoint)
-                        if (response.artwork != null) ArtworkCatalogueChanges.committed()
-                        accepted
                     } catch (invalid: InvalidPage) {
                         database.reject(expected, invalid.failure)
                         return@withContext database.status(namespace, checkpoint)

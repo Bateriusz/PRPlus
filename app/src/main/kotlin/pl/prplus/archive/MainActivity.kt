@@ -19,13 +19,9 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
-import pl.prplus.archive.artwork.ArtworkController
-import pl.prplus.archive.artwork.LocalArchiveArtwork
-import pl.prplus.archive.artwork.artworkConfiguration
 import pl.prplus.archive.playback.ArchivePlayerController
 import pl.prplus.archive.playback.PlayerPanelRequest
 import pl.prplus.archive.playback.SHOW_PLAYER
-import pl.prplus.archive.playback.openAppArchive
 import pl.prplus.archive.playback.openAppLibrary
 import pl.prplus.archive.ui.ArchiveBrowserModel
 import pl.prplus.archive.ui.ArchiveBrowserScreen
@@ -46,12 +42,6 @@ class MainActivity : ComponentActivity() {
                 )
             }
         })[ArchiveBrowserModel::class.java]
-    }
-
-    private val artwork by lazy {
-        ViewModelProvider(this, viewModelFactory {
-            initializer { ArtworkController(applicationContext, openAppArchive(applicationContext), artworkConfiguration()) }
-        })[ArtworkController::class.java]
     }
 
     private val playback by lazy { ArchivePlayerController(applicationContext) }
@@ -75,7 +65,7 @@ class MainActivity : ComponentActivity() {
             val dark = appearance.dark()
             SideEffect { updateSystemBars(dark) }
             PRPlusTheme(dark) {
-                CompositionLocalProvider(LocalSearchTextMenu provides searchTextMenu, LocalArchiveArtwork provides artwork) {
+                CompositionLocalProvider(LocalSearchTextMenu provides searchTextMenu) {
                     ArchiveBrowserScreen(browser, playback, playerPanel, appearance) { choice ->
                         preferences.set(choice)
                         appearance = choice
@@ -116,7 +106,6 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
-        artwork.foreground(true)
         playback.connect()
     }
 
@@ -127,7 +116,6 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStop() {
-        artwork.foreground(false)
         playback.disconnect()
         super.onStop()
         if (!isChangingConfigurations) browser.pauseNetworkWork()

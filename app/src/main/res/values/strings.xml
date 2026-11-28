@@ -139,17 +139,4 @@
     <string name="archive_search_intro">Czego szukasz?</string>
     <string name="player_disconnected">Odtwarzacz rozłączony</string>
     <string name="archive_open_episode">Otwórz odcinek</string>
-    <string name="artwork_settings">Okładki audycji</string>
-    <string name="artwork_setting_help">Pokazuj okładki z zatwierdzonego źródła. Przy braku połączenia użyj dozwolonej kopii zapisanej na urządzeniu.</string>
-    <string name="artwork_no_permission">Oryginalne okładki nie są dostępne w tej wersji. Nie potwierdzono zezwolenia na ich użycie.</string>
-    <string name="artwork_consent">Gdy aplikacja jest widoczna, PRPlus może pobrać okładki widocznych audycji z zatwierdzonego źródła. Nie pobiera w tym celu nagrań. Możesz wyłączyć tę opcję i usunąć zapisane okładki.</string>
-    <string name="artwork_enable">Włącz okładki</string>
-    <string name="artwork_refresh">Zaktualizuj okładki zapisanych audycji</string>
-    <string name="artwork_progress">Sprawdzono: %1$d. Odnalezione: %2$d, brak: %3$d, pominięte: %4$d.</string>
-    <string name="artwork_resume">Aby sprawdzić kolejną partię, ponownie wybierz aktualizację okładek.</string>
-    <string name="artwork_refresh_issue">Nie udało się dokończyć aktualizacji okładek. Zapisany postęp pozostał na urządzeniu.</string>
-    <string name="artwork_clear">Wyczyść pamięć podręczną okładek</string>
-    <string name="artwork_credit">Zdjęcie: %1$s</string>
-    <string name="artwork_source">Otwórz oficjalną stronę audycji</string>
-    <string name="artwork_source_error">Nie można teraz otworzyć oficjalnej strony audycji.</string>
 </resources>

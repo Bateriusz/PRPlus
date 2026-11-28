@@ -37,7 +37,7 @@ private fun ArchiveNamespace.syncKey(scope: String?): String =
 internal class InvalidPage(val failure: SourceFailure) : Exception()
 
 internal class ArchiveDatabase(context: Context, name: String?) :
-    SQLiteOpenHelper(context.applicationContext, name, null, 5) {
+    SQLiteOpenHelper(context.applicationContext, name, null, 4) {
 
     override fun onConfigure(db: SQLiteDatabase) {
         db.setForeignKeyConstraintsEnabled(true)
@@ -120,7 +120,6 @@ internal class ArchiveDatabase(context: Context, name: String?) :
             """.trimIndent(),
         )
         createProgrammeImports(db)
-        createArtworkTables(db)
         db.execSQL("CREATE TABLE archive_cursor (source TEXT, cursor TEXT, PRIMARY KEY(source, cursor))")
         db.execSQL(
             """
@@ -132,45 +131,13 @@ internal class ArchiveDatabase(context: Context, name: String?) :
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        check(oldVersion in 1..4 && newVersion == 5)
+        check(oldVersion in 1..3 && newVersion == 4)
         if (oldVersion == 1) {
             db.execSQL("ALTER TABLE archive_sync ADD COLUMN skipped_listings INTEGER NOT NULL DEFAULT 0")
             db.execSQL("ALTER TABLE archive_sync ADD COLUMN last_observed_at INTEGER")
         }
         if (oldVersion < 3) createProgrammeImports(db)
-        if (oldVersion < 4) createBrowseIndexes(db)
-        createArtworkTables(db)
-    }
-
-    private fun createArtworkTables(db: SQLiteDatabase) {
-        db.execSQL(
-            """
-            CREATE TABLE archive_programme_artwork (
-                source TEXT NOT NULL,
-                programme_id TEXT NOT NULL,
-                kind TEXT NOT NULL DEFAULT 'PROGRAMME' CHECK(kind='PROGRAMME'),
-                programme_path TEXT NOT NULL,
-                finding TEXT NOT NULL,
-                publisher_image_id TEXT,
-                credit TEXT,
-                observed_at INTEGER NOT NULL,
-                PRIMARY KEY(source, programme_id),
-                FOREIGN KEY(source, kind, programme_id)
-                    REFERENCES archive_entry(source, kind, source_id) ON DELETE CASCADE
-            )
-            """.trimIndent(),
-        )
-        db.execSQL(
-            """
-            CREATE TABLE archive_artwork_scan (
-                source TEXT PRIMARY KEY,
-                after_id TEXT, upper_id TEXT,
-                checked INTEGER NOT NULL, located INTEGER NOT NULL,
-                missing INTEGER NOT NULL, rejected INTEGER NOT NULL,
-                complete INTEGER NOT NULL, failure TEXT, retry_at INTEGER
-            )
-            """.trimIndent(),
-        )
+        createBrowseIndexes(db)
     }
 
     private fun createBrowseIndexes(db: SQLiteDatabase) {
@@ -221,100 +188,6 @@ internal class ArchiveDatabase(context: Context, name: String?) :
         "archive_programme_import", arrayOf("confirmed_path"), "source=? AND programme_id=?",
         arrayOf(programme.namespace.value, programme.sourceKey), null, null, null,
     ).use { if (it.moveToFirst()) it.getString(0) else null }
-
-    fun programmeArtwork(programme: ArchiveId): ProgrammeArtwork? = readableDatabase.artwork(programme)
-
-    private fun SQLiteDatabase.artwork(programme: ArchiveId): ProgrammeArtwork? = query(
-        "archive_programme_artwork", arrayOf("programme_path", "finding", "publisher_image_id", "credit"),
-        "source=? AND programme_id=?", arrayOf(programme.namespace.value, programme.sourceKey), null, null, null,
-    ).use {
-        if (!it.moveToFirst()) null else runCatching {
-            ProgrammeArtwork(programme, it.getString(0), ArtworkFinding.valueOf(it.getString(1)), it.getString(2), it.getString(3))
-        }.getOrNull()
-    }
-
-    private fun SQLiteDatabase.saveArtwork(art: ProgrammeArtwork, observedAt: Instant) {
-        // A malformed/ambiguous observation is not proof that the legitimate
-        // previous picture disappeared. A complete recognised missing header is.
-        if (art.finding == ArtworkFinding.REJECTED && artwork(art.programme)?.finding == ArtworkFinding.LOCATED) return
-        replaceOrThrow("archive_programme_artwork", null, ContentValues().apply {
-            put("source", art.programme.namespace.value)
-            put("programme_id", art.programme.sourceKey)
-            put("programme_path", art.programmePath)
-            put("finding", art.finding.name)
-            put("publisher_image_id", art.publisherImageId)
-            put("credit", art.credit)
-            put("observed_at", observedAt.toEpochMilli())
-        })
-    }
-
-    fun artworkScan(source: ArchiveNamespace): ArtworkBackfill = readableDatabase.artworkScan(source)
-
-    fun beginArtworkScan(source: ArchiveNamespace, restart: Boolean, now: Instant): ArtworkBackfill = transaction { db ->
-        val old = db.artworkScan(source)
-        if (old.retryNotBefore?.isAfter(now) == true ||
-            !restart && (old.upper != null || old.complete)) return@transaction old
-        val upper = db.rawQuery(
-            "SELECT MAX(source_id) FROM archive_entry WHERE source=? AND kind='PROGRAMME'",
-            arrayOf(source.value),
-        ).use { if (it.moveToFirst()) it.getString(0) else null }
-        ArtworkBackfill(source, upper = upper, complete = upper == null).also { db.writeArtworkScan(it) }
-    }
-
-    fun nextArtworkTarget(scan: ArtworkBackfill): ArtworkTarget? {
-        val upper = scan.upper ?: return null
-        return readableDatabase.rawQuery(
-            """
-            SELECT e.source_id, COALESCE(i.confirmed_path,e.catalogue_ref)
-            FROM archive_entry e
-            LEFT JOIN archive_programme_import i ON i.source=e.source AND i.programme_id=e.source_id
-            WHERE e.source=? AND e.kind='PROGRAMME' AND e.source_id>? AND e.source_id<=?
-            ORDER BY e.source_id LIMIT 1
-            """.trimIndent(),
-            arrayOf(scan.source.value, scan.after.orEmpty(), upper),
-        ).use {
-            if (it.moveToFirst()) ArtworkTarget(ArchiveId(scan.source, it.getString(0)), it.getString(1)) else null
-        }
-    }
-
-    fun updateArtworkScan(
-        expected: ArtworkBackfill, next: ArtworkBackfill, artwork: ProgrammeArtwork?, now: Instant, checkActive: () -> Unit,
-    ): ArtworkBackfill = transaction { db ->
-        val current = db.artworkScan(expected.source)
-        if (current != expected) return@transaction current
-        checkActive()
-        if (artwork != null && db.versionedEntry(EntryKey(EntryKind.PROGRAMME, artwork.programme)) != null) {
-            db.saveArtwork(artwork, now)
-        }
-        checkActive()
-        db.writeArtworkScan(next)
-        next
-    }
-
-    private fun SQLiteDatabase.artworkScan(source: ArchiveNamespace): ArtworkBackfill = query(
-        "archive_artwork_scan", null, "source=?", arrayOf(source.value), null, null, null,
-    ).use { r ->
-        if (!r.moveToFirst()) ArtworkBackfill(source) else ArtworkBackfill(
-            source, r.text("after_id"), r.text("upper_id"), r.number("checked")!!.toInt(),
-            r.number("located")!!.toInt(), r.number("missing")!!.toInt(), r.number("rejected")!!.toInt(),
-            r.number("complete") == 1L, r.text("failure")?.let(SourceFailure::valueOf), r.number("retry_at")?.let(Instant::ofEpochMilli),
-        )
-    }
-
-    private fun SQLiteDatabase.writeArtworkScan(state: ArtworkBackfill) {
-        replaceOrThrow("archive_artwork_scan", null, ContentValues().apply {
-            put("source", state.source.value)
-            put("after_id", state.after)
-            put("upper_id", state.upper)
-            put("checked", state.checked)
-            put("located", state.located)
-            put("missing", state.missing)
-            put("rejected", state.rejected)
-            put("complete", state.complete)
-            put("failure", state.failure?.name)
-            put("retry_at", state.retryNotBefore?.toEpochMilli())
-        })
-    }
 
     private inline fun <T> transaction(block: (SQLiteDatabase) -> T): T {
         val db = writableDatabase
@@ -440,13 +313,6 @@ internal class ArchiveDatabase(context: Context, name: String?) :
                         }
                         if (prior?.first != expected.generation) db.upsert(entry, expected.generation)
                     }
-                }
-                page.artwork?.takeIf {
-                    it.programme.namespace == source && expected.mode == RefreshMode.OBSERVATIONAL &&
-                        db.versionedEntry(EntryKey(EntryKind.PROGRAMME, it.programme)) != null
-                }?.let { art ->
-                    checkActive()
-                    db.saveArtwork(art, now)
                 }
                 if (scopedRowsChanged) db.invalidateSharedAuthority(source)
                 for (key in page.removals) {

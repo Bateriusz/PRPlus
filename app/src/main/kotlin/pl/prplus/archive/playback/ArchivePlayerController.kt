@@ -186,7 +186,7 @@ internal class ArchivePlayerController(context: Context) {
             episodeId = item?.mediaId,
             title = player.mediaMetadata.title?.toString().orEmpty(),
             programme = player.mediaMetadata.artist?.toString().orEmpty(),
-            programmeId = item?.mediaMetadata?.extras?.getString(ARTWORK_PROGRAMME_KEY)
+            programmeId = item?.mediaMetadata?.extras?.getString(COVER_PROGRAMME_KEY)
                 ?.let { runCatching { ArchiveId(PublicRadioArchive.NAMESPACE, it) }.getOrNull() },
             station = player.mediaMetadata.albumTitle?.toString().orEmpty(),
             positionMs = player.currentPosition.coerceAtLeast(0),

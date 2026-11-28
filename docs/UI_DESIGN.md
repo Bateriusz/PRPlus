@@ -3,10 +3,10 @@
 PRPlus is an independent archive listener, not an official Polish Radio app. The
 brief uses the owner's described information hierarchy (rounded charcoal home,
 artwork shelves, a global search screen and a persistent player strip). The
-wordmark, graphics and fallback covers are PRPlus’s own. Optional publisher
-photo rendering from [PRP-11](ARTWORK.md) remains disabled without trusted
-asset-specific approval and user consent. The owner's reference
+graphics, assets, wordmark and copy are PRPlus's own. The owner's reference
 screenshots are not included here; runtime screenshots are for owner comparison.
+[PRP-11](ARTWORK.md) adds original, offline programme covers shared by the
+browse and playback surfaces; it does not import artwork from the broadcaster.
 
 ## Navigation and layout
 
