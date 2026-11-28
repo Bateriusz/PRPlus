@@ -26,6 +26,7 @@ The app uses Kotlin, Jetpack Compose, Material 3 and Gradle Kotlin DSL. The meta
 - [Architecture](docs/ARCHITECTURE.md)
 - [Archive storage and search](docs/ARCHIVE_OFFLINE.md)
 - [Public archive metadata pilot and coverage evidence](docs/ARCHIVE_PUBLIC.md)
+- [Private Android tester preparation and acceptance](docs/TESTER_PREPARATION.md)
 - [Roadmap and backlog](docs/ROADMAP.md)
 - [Archived MP3 playback](docs/PLAYBACK.md)
 - [Testing and CI](docs/TESTING.md)
