@@ -153,6 +153,9 @@ uncertain/absent observations, migration, cancellation across a bounded local
 backfill, playback identity, cache/revocation and the real pinned TLS client
 via an isolated loopback. Named captures: `artwork-home`, `artwork-mini`,
 `artwork-full` and `artwork-fallback`, alongside all previous required
-screens. These prove the fixture path only. Running audio in the emulator
+screens. The Home evidence accepts only an unmodified screen frame whose
+measured featured card actually paints the synthetic artwork; the presence
+of an image node in Compose semantics alone is not a render fence. These
+prove the fixture path only. Running audio in the emulator
 is not a statement about physical sound quality or permission to play/display
 an actual publisher asset.

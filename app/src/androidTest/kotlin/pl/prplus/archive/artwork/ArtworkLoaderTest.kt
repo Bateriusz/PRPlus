@@ -215,15 +215,19 @@ internal fun testArt(category: Int, uuid: String) = ProgrammeArtwork(
     ArchiveId(PublicRadioArchive.NAMESPACE, "trojka:$category"), "/trojka/audycje/studio,$category", ArtworkFinding.LOCATED, uuid,
 )
 
-internal fun syntheticImage(width: Int = 720, height: Int = 340, base: Int = Color.rgb(31, 87, 171)): ByteArray {
+internal val fixtureBlue = Color.rgb(31, 87, 171)
+internal val fixtureGold = Color.rgb(240, 179, 60)
+internal val fixtureInk = Color.rgb(26, 37, 57)
+
+internal fun syntheticImage(width: Int = 720, height: Int = 340, base: Int = fixtureBlue): ByteArray {
     val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
     try {
         val canvas = android.graphics.Canvas(bitmap)
         val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
         canvas.drawColor(base)
-        paint.color = Color.rgb(240, 179, 60)
+        paint.color = fixtureGold
         canvas.drawCircle(width * .4f, height * .5f, height * .35f, paint)
-        paint.color = Color.rgb(26, 37, 57)
+        paint.color = fixtureInk
         for (line in 0..6) {
             val y = height * (.15f + line * .11f)
             canvas.drawRect(width * .57f, y, width * .93f, y + height * .06f, paint)

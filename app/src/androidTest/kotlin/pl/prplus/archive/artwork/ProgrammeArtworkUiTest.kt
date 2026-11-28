@@ -1,7 +1,11 @@
 package pl.prplus.archive.artwork
 
+import android.graphics.Bitmap
+import android.graphics.Color
 import android.os.Bundle
+import android.os.SystemClock
 import androidx.annotation.OptIn
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasText
@@ -14,6 +18,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
+import androidx.core.graphics.get
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.SessionResult
@@ -54,11 +59,13 @@ import pl.prplus.archive.playback.libraryNameForTest
 import pl.prplus.archive.playback.onMain
 import pl.prplus.archive.playback.withPlaybackFixtureController
 import pl.prplus.archive.saveUiScreenshot
+import pl.prplus.archive.saveUiScreenshotIf
 import java.io.File
 import java.time.LocalDateTime
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.math.abs
 
 @RunWith(AndroidJUnit4::class)
 @OptIn(UnstableApi::class)
@@ -119,7 +126,7 @@ class ProgrammeArtworkUiTest {
                     enable()
                     back()
                     awaitArt("archive-featured")
-                    saveUiScreenshot("artwork-home")
+                    captureHomePhoto()
 
                     click("archive-tab-catalogue")
                     awaitArt("shelf:catalogue")
@@ -232,6 +239,59 @@ class ProgrammeArtworkUiTest {
         val match = if (parent == null) art else art and hasAnyAncestor(hasTestTag(parent))
         ui.waitUntil(9_000) { ui.onAllNodes(match, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
         if (parent != null) ui.onNode(match, useUnmergedTree = true).assertIsDisplayed()
+    }
+
+    private fun captureHomePhoto() {
+        val match = hasTestTag(tag()) and hasAnyAncestor(hasTestTag("archive-featured"))
+        val nodes = ui.onAllNodes(match, useUnmergedTree = true)
+        val deadline = SystemClock.elapsedRealtime() + 8_000L
+        var attempts = 0
+        var last = "no visible featured image node"
+        do {
+            val node = nodes.fetchSemanticsNodes().singleOrNull()
+            if (node != null) {
+                val bounds = node.boundsInRoot.translate(node.positionOnScreen - node.positionInRoot)
+                attempts++
+                val saved = saveUiScreenshotIf("artwork-home") { frame ->
+                    val pigments = featuredPigments(bounds, frame)
+                    last = "bounds=$bounds; frame=" + frame.width + "x" + frame.height +
+                        "; featured fixture pigments=$pigments"
+                    pigments?.matches == true
+                }
+                if (saved) return
+            }
+            SystemClock.sleep(75)
+        } while (SystemClock.elapsedRealtime() < deadline)
+        throw AssertionError("Home featured-semantic node did not paint the original fixture in $attempts captures: $last")
+    }
+
+    private fun featuredPigments(bounds: Rect, frame: Bitmap): Pigments? {
+        if (bounds.width < 20f || bounds.height < 20f || bounds.left < 0f || bounds.top < 0f ||
+            bounds.right > frame.width || bounds.bottom > frame.height) return null
+        var blue = 0
+        var gold = 0
+        var ink = 0
+        // Sample the actual clipped box, away from rounded corners. All three
+        // parts of the synthetic art must be present in this card, not in a
+        // different shelf, mini-player or previous screen.
+        for (row in 2..18) for (column in 2..18) {
+            val x = (bounds.left + bounds.width * column / 20f).toInt()
+            val y = (bounds.top + bounds.height * row / 20f).toInt()
+            val pixel = frame[x, y]
+            if (pixel.near(fixtureBlue)) blue++
+            if (pixel.near(fixtureGold)) gold++
+            if (pixel.near(fixtureInk)) ink++
+        }
+        return Pigments(blue, gold, ink)
+    }
+
+    private fun Int.near(other: Int): Boolean =
+        abs(Color.red(this) - Color.red(other)) <= 8 &&
+            abs(Color.green(this) - Color.green(other)) <= 8 &&
+            abs(Color.blue(this) - Color.blue(other)) <= 8
+
+    private data class Pigments(val blue: Int, val gold: Int, val ink: Int) {
+        val matches: Boolean get() = blue >= 58 && gold >= 58 && ink >= 12 // out of 289 samples
     }
 
     private fun scrollTo(key: String) {

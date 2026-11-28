@@ -6,6 +6,11 @@ import androidx.test.platform.app.InstrumentationRegistry
 
 /** Actual emulator pixels for synthetic app states only, not upstream pages or audio. */
 internal fun saveUiScreenshot(name: String) {
+    check(saveUiScreenshotIf(name) { true })
+}
+
+/** If accepted, save that exact unmodified compositor frame, not a second capture. */
+internal fun saveUiScreenshotIf(name: String, accept: (Bitmap) -> Boolean): Boolean {
     require(name in setOf(
         "home", "link-preview", "programme-complete", "player", "mini-player",
         "redesign-home-active", "redesign-catalogue", "redesign-catalogue-restored", "redesign-search-initial", "redesign-search-results",
@@ -15,9 +20,11 @@ internal fun saveUiScreenshot(name: String) {
     val instrumentation = InstrumentationRegistry.getInstrumentation()
     val screenshot = checkNotNull(instrumentation.uiAutomation.takeScreenshot())
     try {
+        if (!accept(screenshot)) return false
         instrumentation.targetContext.openFileOutput("prplus-ui-$name.png", Context.MODE_PRIVATE).use {
             check(screenshot.compress(Bitmap.CompressFormat.PNG, 100, it))
         }
+        return true
     } finally {
         screenshot.recycle()
     }
