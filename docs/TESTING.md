@@ -1,17 +1,81 @@
-# Testing and CI plan
+# Android tests and CI
 
-Status: the Android scaffold includes JVM and device smoke tests. See [Android setup](ANDROID_SETUP.md) for local commands. The CI workflow and diagnostics below are still proposed for PRP-3.
+[Android CI](../.github/workflows/android-ci.yml) runs for pull requests targeting
+`main` (including drafts), pushes to `main`, and manual dispatch. A newer run
+cancels the obsolete run for the same PR or branch/event. The hosted jobs are
+read-only, do not persist the checkout token and do not read repository secrets.
+They use `pull_request`, never `pull_request_target`, and require no Android
+Studio IDE, broadcaster service, accounts or credentials.
 
-## Required PR checks
+## Required check names
 
-Use GitHub Actions Linux runners (ubuntu-24.04 candidate, verify actual supported environment) with the pinned JDK, Android SDK, Gradle Wrapper and dependency versions. The IDE is not needed. Prefer KVM-backed emulator or Gradle Managed Devices, chosen based on demonstrated compatibility. Pin actions to reviewed immutable SHAs, set minimal token permissions, concurrency cancellation and finite timeouts.
-
-| Job | Proposed commands / work | Required evidence |
+| Job / check | Commands and hardware | Actions artifact |
 | --- | --- | --- |
-| android-build | ./gradlew :app:assembleDebug :app:testDebugUnitTest :app:lintDebug | APK, unit reports, lint results, build log |
-| android-instrumentation | ./gradlew :app:connectedDebugAndroidTest (or documented managed-device equivalent) | Instrumentation report, emulator/API/ABI, logcat and failure screenshots where available |
+| `android-build` | `./gradlew :app:assembleDebug :app:testDebugUnitTest :app:lintDebug` on standard Linux | `android-build-evidence`: debug APK, unit JUnit XML/HTML, lint report and logs |
+| `android-instrumentation` | `./gradlew :app:assembleDebug :app:assembleDebugAndroidTest`, boot pinned KVM Android, then `./gradlew :app:connectedDebugAndroidTest` | `android-instrumentation-evidence`: device details, JUnit XML/HTML, logs and failure capture |
 
-Run on pull_request, push to main and manual dispatch. For Gradle Managed Devices, document the exact replacement task. Use explicit emulator readiness, test exit status and cleanup; don't suppress failures. Never execute untrusted PR code using pull_request_target. Avoid secrets in fork PR jobs. Configure required check names in branch protection when verified; if the API lacks permission, provide exact owner instructions. No claim that protection is active until verified.
+Both jobs use standard GitHub-hosted `ubuntu-24.04` x86_64 runners. The
+instrumented job requires `/dev/kvm` and passes `-accel on`; it never silently
+falls back to slow software emulation. The job grants the current runner user
+access only to that device when needed. The Ubuntu-hosted instrumentation job
+also ensures that [Noble's `libpulse0`](https://packages.ubuntu.com/en/noble/libs/libpulse0)
+client library is present: the pinned emulator links `libpulse.so.0` even
+in headless no-audio mode. It installs only that package and its dependencies
+from the runner's signed Ubuntu sources when missing, with a five-minute
+step cap, and records the installed OS package version in `emulator-runtime.log`.
+No audio server is installed by this step. Boot readiness requires Android's
+boot-complete property and a responsive package manager; the test suite then
+installs the app/test APKs through the Android Gradle Plugin. Provisioning,
+boot, Gradle commands, diagnostic reads and both jobs have time bounds. The 35-minute build and
+60-minute instrumentation job caps leave time to collect and upload artifacts
+even if a phase reaches its own timeout.
+
+### Pinned versions
+
+| Component | Pin |
+| --- | --- |
+| JDK | Eclipse Temurin Linux x64 21.0.13.1+2 |
+| Gradle / AGP / Kotlin | 8.14.8 / 8.13.2 / 2.3.21 (see [Android setup](ANDROID_SETUP.md)) |
+| Android platform / Build Tools / Platform Tools | API 36 revision 2 / 35.0.0 / 37.0.3 |
+| Emulator and image | Emulator 37.4.2 build 16982698, Android 36 AOSP default x86_64 revision 2 |
+| GitHub actions | Checkout v7.0.1 and upload-artifact v7.0.2, pinned to full commit SHAs in the workflow |
+
+The [toolchain script](../ci/android-toolchain.sh) installs the exact Linux
+archives under the job's temporary directory, not over the host's existing SDK.
+The SDK archive identities were verified against Google's
+[toolchain repository](https://dl.google.com/android/repository/repository2-1.xml)
+and [default image repository](https://dl.google.com/android/repository/sys-img/android/sys-img2-1.xml)
+before fixing their SHA-256 hashes. The JDK uses
+[Temurin's release](https://github.com/adoptium/temurin21-binaries/releases/tag/jdk-21.0.13.1%2B2)
+and its published hash. The Gradle wrapper JAR and distribution URL/checksum
+are checked before use. Update the pins together with version/compatibility
+notes; do not substitute preinstalled or moving "latest" versions. The hosted
+OS image itself follows GitHub's Ubuntu 24.04 image updates.
+
+### Local reproduction
+
+For normal Linux and Windows development, follow [Android setup](ANDROID_SETUP.md).
+On a Linux x86_64 machine with KVM, `curl`, `unzip`, `tar`, Python 3 and the
+usual Android emulator runtime libraries, run the same scripted gate from the
+repository root. Use a fresh temporary directory for each gate and make sure
+the project SDK terms and KVM permissions are appropriate for your machine:
+
+```bash
+export RUNNER_TEMP="$(mktemp -d -t prplus-ci.XXXXXX)"
+export GITHUB_ENV="$RUNNER_TEMP/toolchain.env"
+mode=instrumentation  # use build for the APK / JVM test / lint gate
+bash ci/android-toolchain.sh "$mode"
+export JAVA_HOME="$RUNNER_TEMP/prplus-toolchain/jdk"
+export ANDROID_HOME="$RUNNER_TEMP/prplus-toolchain/sdk"
+export ANDROID_SDK_ROOT="$ANDROID_HOME"
+bash ci/android-ci.sh "$mode"
+```
+
+The instrumentation helper is intended for an isolated runner with emulator
+port 5554 available; do not use it to take over an existing local emulator
+or change a shared machine's KVM ownership. On regular developer machines
+with their own AVD use the Android setup commands. To test evidence handling
+without a device, run `python3 -B -m unittest discover -s ci -p 'test_*.py'`.
 
 ## Test strategy
 
@@ -26,6 +90,45 @@ Do not require production endpoints, private credentials or copyrighted audio fo
 
 ## Failure diagnostics and review
 
-Upload APK and reports whenever available, including failed jobs. Record exact commit/run, test class/method, assertion/stack trace, Gradle log, JUnit XML/HTML, lint report, logcat, emulator configuration and screenshot at failure when possible. Distinguish provisioning/emulator failures, test failures and upstream incidents. Avoid sensitive headers, signed URLs and user data; use bounded artifact retention.
+On each Actions run, open the job summary, then **Artifacts**. The upload steps
+run after failure as well as success if the run was not cancelled; artifact
+retention is 14 days. If a prerequisite fails before any reports exist, use
+`toolchain.log`, `emulator-runtime.log` (for the device job), and the Actions step log. Action links and exact green/red/final
+runs belong in the PR verification section. Do not use an old green run to
+approve a changed head.
 
-PRP-3 must show actual successful emulator execution and a controlled failing test demonstrating artifacts and gate failure; revert the intentional failure and show green. Document commands, setup and artifact links. Reviewers must see actual evidence, not merely a workflow YAML file. Local limitations must be disclosed.
+- `provenance.txt` records the tested checkout SHA and the event head/base.
+  For a PR, the checkout is GitHub's test merge, not a claim that the PR head
+  itself was checked out.
+- `result.txt` records the phase, original command exit, exact failing
+  application case where reported, and count of non-skipped application
+  cases. Before running, the script saves any previous known JUnit/APK/lint
+  outputs separately under the runner's temporary directory, outside the
+  upload root. A previous green result or zero new cases cannot make a gate green. A device/install/runner
+  failure without an application case is reported separately.
+- `junit-xml/` and `junit-html/` contain test names, failure details/stack
+  traces and reports when generated. The build artifact also includes the
+  debug APK and lint output when generated.
+- `device.txt` includes emulator/KVM diagnostics, selected serial, Android
+  version/API/ABI and fingerprint. On instrumentation failure use the
+  Gradle log, limited fresh-emulator `logcat.txt`, and `failure.png` if
+  the device still responds. Retrieval issues stay in the evidence and never
+  turn a failure into a pass. An offline emulator cannot supply a screenshot.
+- Only named reports, build APK and bounded diagnostic output are staged;
+  no credentials, keystores, SDK archives, raw radio media or user data.
+
+For PRP-3, run a clean draft build, introduce one deliberate failing assertion
+on that draft branch, check its non-green gate and evidence (specific case,
+stack trace, JUnit XML/HTML, Gradle log, device information, logcat and screenshot
+when available), then revert the temporary commit and require a fresh green
+run. Do not merge the deliberate failure or add a permanent failure switch.
+
+## Owner action: require both checks on main
+
+This repository change does not configure or claim protection in GitHub.
+After a real successful run, the repository owner should open **Settings →
+Rules → Rulesets**, open/create the active branch ruleset for `main`, and
+require status checks `android-build` and `android-instrumentation` (source:
+GitHub Actions). An equivalent branch protection rule is fine. Save it and
+verify a new PR shows both checks as required. Until that is confirmed,
+reviewers must check both job results manually and not merge a red run.

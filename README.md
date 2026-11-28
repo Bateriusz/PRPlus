@@ -14,9 +14,9 @@ PRPlus does not cover live radio, audio rehosting, mandatory accounts, music rec
 
 ## Project status
 
-[Archive research and evidence](docs/research/polish-radio-archive.md): both reference programmes have public episode records, but no verified authorization, full-archive enumeration contract or direct playback path has been established for PRPlus. Production integration is blocked. The neutral Android scaffold is available. Its deterministic CI is the next foundation task and does not need live radio access.
+[Archive research and evidence](docs/research/polish-radio-archive.md): both reference programmes have public episode records, but no verified authorization, full-archive enumeration contract or direct playback path has been established for PRPlus. Production integration is blocked. The neutral Android scaffold and its deterministic CI do not need live radio access.
 
-The scaffold uses Kotlin, Jetpack Compose, Material 3 and Gradle Kotlin DSL. Media3, Room and OkHttp remain planned for the feature tasks, not bundled as unused dependencies. The planned GitHub Actions workflow will build and test with the Android SDK and an emulator.
+The scaffold uses Kotlin, Jetpack Compose, Material 3 and Gradle Kotlin DSL. Media3, Room and OkHttp remain planned for the feature tasks, not bundled as unused dependencies. The Android CI workflow builds the app and runs tests on a pinned Android emulator.
 
 ## Development
 
