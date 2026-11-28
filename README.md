@@ -14,9 +14,9 @@ PRPlus does not cover live radio, audio rehosting, mandatory accounts, music rec
 
 ## Project status
 
-[Archive research and evidence](docs/research/polish-radio-archive.md): both reference programmes have public episode records, but no verified authorization, full-archive enumeration contract or direct playback path has been established for PRPlus. Production integration is blocked. The next foundation tasks are the neutral Android scaffold and its deterministic CI; neither needs live radio access.
+[Archive research and evidence](docs/research/polish-radio-archive.md): both reference programmes have public episode records, but no verified authorization, full-archive enumeration contract or direct playback path has been established for PRPlus. Production integration is blocked. The neutral Android scaffold is available. Its deterministic CI is the next foundation task and does not need live radio access.
 
-The intended stack is Android Studio, Kotlin, Jetpack Compose, Material 3, Gradle Kotlin DSL, AndroidX Media3, Room and OkHttp. GitHub Actions will build and test using the Android SDK and an emulator, without requiring the Android Studio IDE on CI runners. Exact compatible versions will be pinned in PRP-2.
+The scaffold uses Kotlin, Jetpack Compose, Material 3 and Gradle Kotlin DSL. Media3, Room and OkHttp remain planned for the feature tasks, not bundled as unused dependencies. The planned GitHub Actions workflow will build and test with the Android SDK and an emulator.
 
 ## Development
 
@@ -27,7 +27,7 @@ The intended stack is Android Studio, Kotlin, Jetpack Compose, Material 3, Gradl
 - [Contributor and agent instructions](AGENTS.md)
 - [Open issues](https://github.com/Bateriusz/PRPlus/issues)
 
-Build and IDE setup instructions will be added when the Android Studio project is bootstrapped.
+See [Android build, tests and Android Studio setup](docs/ANDROID_SETUP.md) for the current pinned toolchain and Windows/Linux commands.
 
 ## License and third-party rights
 

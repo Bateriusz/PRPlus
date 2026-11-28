@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">PRPlus</string>
+    <string name="archive_title">Archiwum audycji</string>
+    <string name="archive_unconfigured_title">Katalog jeszcze niedostępny</string>
+    <string name="archive_unconfigured_detail">Ta wersja nie pobiera katalogu ani nagrań. Nie jest to informacja o dostępności audycji w archiwum.</string>
+    <string name="unofficial_notice">Niezależny projekt. Nie jest oficjalną aplikacją Polskiego Radia.</string>
+</resources>
