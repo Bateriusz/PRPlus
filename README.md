@@ -14,7 +14,7 @@ PRPlus does not cover live radio, audio rehosting, mandatory accounts, music rec
 
 ## Project status
 
-Planning and research. No Android application or CI workflow has been implemented yet. Start with [PRP-1](https://github.com/Bateriusz/PRPlus/issues/1): identify the catalogue and media servers of both reference programmes, establish the logical archive boundary, discover how to enumerate the entire archive and verify media availability and permitted access. Do not assume a shared host, a working API or complete coverage until verified.
+[Archive research and evidence](docs/research/polish-radio-archive.md): both reference programmes have public episode records, but no verified authorization, full-archive enumeration contract or direct playback path has been established for PRPlus. Production integration is blocked. The next foundation tasks are the neutral Android scaffold and its deterministic CI; neither needs live radio access.
 
 The intended stack is Android Studio, Kotlin, Jetpack Compose, Material 3, Gradle Kotlin DSL, AndroidX Media3, Room and OkHttp. GitHub Actions will build and test using the Android SDK and an emulator, without requiring the Android Studio IDE on CI runners. Exact compatible versions will be pinned in PRP-2.
 
