@@ -1,6 +1,7 @@
 package pl.prplus.archive.playback
 
 import android.content.Context
+import androidx.media3.common.Player
 import pl.prplus.archive.catalog.ArchiveId
 import pl.prplus.archive.catalog.ArchiveRepository
 import pl.prplus.archive.library.PersonalLibraries
@@ -12,6 +13,7 @@ internal object LocalPlaybackFixture {
         val databaseName: String,
         val onServiceDestroyed: () -> Unit = {},
         val beforeCatalogueLookup: suspend (ArchiveId) -> Unit = {},
+        val observePlayer: (Player) -> Unit = {},
     )
 
     @Volatile
@@ -34,3 +36,5 @@ internal fun openAppLibrary(context: Context) =
 
 internal fun captureCatalogueLookupBarrier(): suspend (ArchiveId) -> Unit =
     LocalPlaybackFixture.configuration?.beforeCatalogueLookup ?: {}
+
+internal fun observeFixturePlayer(player: Player) { LocalPlaybackFixture.configuration?.observePlayer?.invoke(player) }

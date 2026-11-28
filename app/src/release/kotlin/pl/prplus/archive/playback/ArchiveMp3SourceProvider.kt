@@ -1,6 +1,7 @@
 package pl.prplus.archive.playback
 
 import android.content.Context
+import androidx.media3.common.Player
 import pl.prplus.archive.catalog.ArchiveId
 import pl.prplus.archive.catalog.ArchiveRepository
 import pl.prplus.archive.library.PersonalLibraries
@@ -10,3 +11,4 @@ internal fun openAppArchive(context: Context): ArchiveRepository = ArchiveReposi
 internal fun capturePlaybackServiceDestroyObserver(): () -> Unit = {}
 internal fun openAppLibrary(context: Context) = PersonalLibraries.get(context)
 internal fun captureCatalogueLookupBarrier(): suspend (ArchiveId) -> Unit = {}
+internal fun observeFixturePlayer(@Suppress("UNUSED_PARAMETER") player: Player) = Unit

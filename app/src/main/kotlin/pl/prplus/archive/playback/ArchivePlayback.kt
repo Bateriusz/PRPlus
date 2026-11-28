@@ -70,6 +70,7 @@ class ArchivePlaybackService : MediaSessionService() {
                 this.session?.setSessionExtras(Bundle().apply { if (notice != null) putString(RESUME_NOTICE, notice.name) })
             }
         }
+        observeFixturePlayer(player)
         val activity = PendingIntent.getActivity(
             this, 0, Intent(this, MainActivity::class.java).setAction(SHOW_PLAYER).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,

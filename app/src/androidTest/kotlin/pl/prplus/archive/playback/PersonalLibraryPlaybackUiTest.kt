@@ -2,6 +2,7 @@ package pl.prplus.archive.playback
 
 import android.content.ComponentName
 import android.content.Intent
+import android.util.Log
 import androidx.annotation.OptIn
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
@@ -15,6 +16,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
+import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
@@ -43,11 +45,14 @@ import pl.prplus.archive.catalog.Programme
 import pl.prplus.archive.catalog.PublicRadioArchive
 import pl.prplus.archive.catalog.RefreshMode
 import pl.prplus.archive.catalog.Station
+import pl.prplus.archive.library.ListeningHistory
 import pl.prplus.archive.library.ListeningProgress
+import pl.prplus.archive.library.PersonalLibrary
 import pl.prplus.archive.library.PersonalLibraries
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import kotlin.math.abs
 
 @RunWith(AndroidJUnit4::class)
 @OptIn(UnstableApi::class)
@@ -63,80 +68,192 @@ class PersonalLibraryPlaybackUiTest {
 
     @Test fun sameFileEpisodesResumeIndependentlyAcrossRealServiceAndRoomRestart() = fixture { server, db ->
         val libraryName = libraryNameForTest(db)
-        var savedFirst = 0L
+        lateinit var savedFirst: ListeningHistory
+        lateinit var savedSecond: ListeningHistory
         val firstServiceDestroyed = CountDownLatch(1)
-        LocalPlaybackFixture.configuration = LocalPlaybackFixture.Configuration(server.source, db, firstServiceDestroyed::countDown)
+        val firstProbe = RawPlayerProbe()
+        LocalPlaybackFixture.configuration = LocalPlaybackFixture.Configuration(
+            server.source, db, firstServiceDestroyed::countDown, observePlayer = firstProbe::attach,
+        )
+        val library = PersonalLibraries.get(context, libraryName)
         ActivityScenario.launch(MainActivity::class.java).use {
             openProgramme()
             click(context.getString(R.string.library_add_favourite))
             awaitText(context.getString(R.string.library_remove_favourite))
             clickRow(first.id.sourceKey)
-            val library = PersonalLibraries.get(context, libraryName)
             assertTrue("Browsing is not listening", runBlocking { library.history(30, 0).isEmpty() })
             controller { control ->
                 play()
-                eventually { onMain { control.isPlaying && control.isCurrentMediaItemSeekable && control.currentPosition > 300 } }
+                firstProbe.awaitPlaying(first.id, advanceToMs = 300)
+                val firstInitial = awaitSaved(library, first.id, "initial playback", firstProbe) { it.positionMs > 0 }
                 onMain { control.seekTo(5_000) }
-                eventually { onMain { control.isPlaying && control.currentPosition >= 5_500 } }
+                firstProbe.awaitPlaying(first.id, advanceToMs = 5_500)
 
-                // Switch while the first is playing: save the old identity and position before reset.
+                // Switch while playing: the prior row must reflect the new position before reset,
+                // not the initial periodic write or the new item's position.
                 back()
                 back()
                 clickRow(second.id.sourceKey)
+                val beforeSwitch = firstProbe.awaitPlaying(first.id, advanceToMs = 5_500)
                 play()
-                eventually {
-                    onMain { control.currentMediaItem?.mediaId == second.id.sourceKey && control.isPlaying && control.currentPosition >= 900 }
+                val secondStarted = firstProbe.awaitPlaying(second.id, advanceToMs = 350)
+                assertTrue("The shared MP3 did not inherit the first position: $secondStarted", secondStarted.positionMs < 4_000)
+                savedFirst = awaitSaved(library, first.id, "pre-switch from $beforeSwitch; initial=$firstInitial", firstProbe) {
+                    it.positionMs >= beforeSwitch.positionMs - MP3_POSITION_TOLERANCE_MS &&
+                        it.positionMs >= firstInitial.positionMs + 2_000 && !it.completed
                 }
-                assertTrue("Same MP3 is not the same episode history", onMain { control.currentPosition < 4_000 })
-                onMain { control.pause() }
-                eventually { onMain { !control.isPlaying } }
-                savedFirst = checkNotNull(runBlocking { library.history(first.id) }).positionMs
-                eventually { runBlocking { (library.history(second.id)?.positionMs ?: 0L) >= 900 } }
-                val savedSecond = checkNotNull(runBlocking { library.history(second.id) }).positionMs
-                assertTrue(savedFirst >= 5_500)
-                assertTrue(savedSecond in 800L..3_999L)
+
+                val secondInitial = awaitSaved(library, second.id, "initial second playback", firstProbe) { it.positionMs > 0 }
+                onMain { control.seekTo(2_200) }
+                firstProbe.awaitPlaying(second.id, advanceToMs = 2_650)
+                val controllerEstimate = onMain { control.currentPosition.also { control.pause() } }
+                val rawPause = firstProbe.awaitPause(second.id)
+                assertEquals("Paused raw player must still have the finite MP3 ready: $rawPause", Player.STATE_READY, rawPause.state)
+                // MediaController.currentPosition is an extrapolated UI clock, not the writer's
+                // authoritative raw player position. Allow only roughly two decoded fixture frames.
+                savedSecond = awaitSaved(library, second.id, "pause $rawPause; controller=$controllerEstimate; initial=$secondInitial", firstProbe) {
+                    it.positionMs >= secondInitial.positionMs + 750 && !it.completed &&
+                        abs(it.positionMs - rawPause.positionMs) <= MP3_POSITION_TOLERANCE_MS
+                }
+                assertTrue("The two typed IDs must have distinct resume offsets", savedFirst.positionMs - savedSecond.positionMs >= 1_500)
+                Log.i(
+                    "PRPlusLibraryFixture",
+                    "switch=$beforeSwitch savedFirst=${savedFirst.positionMs}; " +
+                        "pause=$rawPause controller=$controllerEstimate savedSecond=${savedSecond.positionMs}",
+                )
                 compose.onNodeWithText(context.getString(R.string.player_stop)).performClick()
             }
         }
         assertTrue(firstServiceDestroyed.await(8, TimeUnit.SECONDS))
+        val stoppedSecond = checkNotNull(runBlocking { library.history(second.id) })
+        assertTrue(
+            "Stop must preserve the paused position: paused=$savedSecond; stopped=$stoppedSecond",
+            abs(savedSecond.positionMs - stoppedSecond.positionMs) <= MP3_POSITION_TOLERANCE_MS,
+        )
         closePersonal(libraryName)
 
         val secondServiceDestroyed = CountDownLatch(1)
-        LocalPlaybackFixture.configuration = LocalPlaybackFixture.Configuration(server.source, db, secondServiceDestroyed::countDown)
+        val restartedProbe = RawPlayerProbe()
+        LocalPlaybackFixture.configuration = LocalPlaybackFixture.Configuration(
+            server.source, db, secondServiceDestroyed::countDown, observePlayer = restartedProbe::attach,
+        )
         ActivityScenario.launch(MainActivity::class.java).use {
+            val reopened = PersonalLibraries.get(context, libraryName)
+            assertEquals(savedFirst, runBlocking { reopened.history(first.id) })
+            assertEquals(stoppedSecond, runBlocking { reopened.history(second.id) })
             click(context.getString(R.string.library_favourites))
             personalCard(programme.id)
             back()
             click(context.getString(R.string.library_history))
-            personalCard(second.id)
-            personalCard(first.id)
-            val openLabel = context.getString(R.string.library_open)
-            compose.onNode(hasText(openLabel) and hasAnyAncestor(hasTestTag(personalTag(first.id)))).performClick()
-
             controller { control ->
-                play()
-                eventually {
-                    onMain {
-                        control.currentMediaItem?.mediaId == first.id.sourceKey && control.isPlaying &&
-                            control.currentPosition >= savedFirst - 250
-                    }
+                for (saved in listOf(savedFirst, stoppedSecond)) {
+                    val key = saved.archiveId()
+                    personalCard(key)
+                    val openLabel = context.getString(R.string.library_open)
+                    compose.onNode(hasText(openLabel) and hasAnyAncestor(hasTestTag(personalTag(key)))).performClick()
+                    play()
+                    // This is an actual automatic Player seek for this ID, not natural playback
+                    // eventually crossing the old offset. No controller seek is issued here.
+                    val restored = restartedProbe.awaitSeek(key)
+                    assertTrue(
+                        "Expected ${key.sourceKey} to seek to durable ${saved.positionMs} ms; actual=$restored",
+                        abs(restored - saved.positionMs) <= MP3_POSITION_TOLERANCE_MS,
+                    )
+                    restartedProbe.awaitPlaying(key, advanceToMs = saved.positionMs - MP3_POSITION_TOLERANCE_MS)
+                    onMain { control.pause() }
+                    restartedProbe.awaitPause(key)
+                    back()
+                    back()
                 }
-                onMain { control.pause() }
-                eventually { onMain { !control.isPlaying } }
-                back()
-                back()
                 click(context.getString(R.string.library_clear_history))
                 compose.onNodeWithText(context.getString(R.string.library_clear_confirm)).performClick()
                 awaitText(context.getString(R.string.library_empty_history))
                 onMain { control.stop() }
                 eventually { onMain { control.currentMediaItem == null } }
-                val reopened = PersonalLibraries.get(context, libraryName)
                 assertNull("Old paused/stop snapshots may not recreate cleared history", runBlocking { reopened.history(first.id) })
                 assertNull(runBlocking { reopened.history(second.id) })
                 assertTrue(runBlocking { reopened.favourite(programme.id) })
             }
         }
         assertTrue(secondServiceDestroyed.await(8, TimeUnit.SECONDS))
+    }
+
+    private fun awaitSaved(
+        library: PersonalLibrary, key: ArchiveId, phase: String, probe: RawPlayerProbe,
+        matches: (ListeningHistory) -> Boolean,
+    ): ListeningHistory {
+        var last: ListeningHistory? = null
+        awaitWithEvidence(
+            evidence = { "History row ${key.sourceKey} not committed ($phase); actual=$last; current raw=${probe.current()}" },
+        ) {
+            last = runBlocking { library.history(key) }
+            last?.let { it.archiveId() == key && matches(it) } == true
+        }
+        return checkNotNull(last)
+    }
+
+    private class RawPlayerProbe : Player.Listener {
+        private var player: Player? = null
+        private val pauses = mutableMapOf<String, RawPlaybackSample>()
+        private val seeks = mutableMapOf<String, Long>()
+
+        fun attach(raw: Player) {
+            player = raw
+            raw.addListener(this)
+        }
+
+        override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            if (!playWhenReady && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST) {
+                player?.sample()?.let { value -> value.id?.let { pauses[it] = value } }
+            }
+        }
+
+        override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
+            val id = newPosition.mediaItem?.mediaId ?: return
+            if (reason == Player.DISCONTINUITY_REASON_SEEK && oldPosition.mediaItem?.mediaId == id) seeks[id] = newPosition.positionMs
+        }
+
+        fun current(): RawPlaybackSample? = onMain { player?.sample() }
+
+        fun awaitPlaying(key: ArchiveId, advanceToMs: Long): RawPlaybackSample {
+            var last: RawPlaybackSample? = null
+            awaitWithEvidence({ "Raw player never advanced to $advanceToMs for ${key.sourceKey}; actual=$last" }) {
+                last = current()
+                last?.let { it.id == key.sourceKey && it.playing && it.positionMs >= advanceToMs } == true
+            }
+            return checkNotNull(last)
+        }
+
+        fun awaitPause(key: ArchiveId): RawPlaybackSample =
+            awaitEvent(key, "pause", pauses)
+
+        fun awaitSeek(key: ArchiveId): Long =
+            awaitEvent(key, "automatic seek", seeks)
+
+        private fun <T> awaitEvent(key: ArchiveId, name: String, events: Map<String, T>): T {
+            var last: T? = null
+            awaitWithEvidence({ "Missing raw $name for ${key.sourceKey}; current=${current()}; events=${onMain { events.toMap() }}" }) {
+                last = onMain { events[key.sourceKey] }
+                last != null
+            }
+            return checkNotNull(last)
+        }
+
+        private fun Player.sample() = RawPlaybackSample(currentMediaItem?.mediaId, currentPosition, playbackState, isPlaying)
+    }
+
+    private data class RawPlaybackSample(val id: String?, val positionMs: Long, val state: Int, val playing: Boolean)
+
+    private companion object {
+        private const val MP3_POSITION_TOLERANCE_MS = 60L
+
+        private fun awaitWithEvidence(evidence: () -> String, condition: () -> Boolean) {
+            try {
+                eventually(condition = condition)
+            } catch (failure: AssertionError) {
+                throw AssertionError(evidence(), failure)
+            }
+        }
     }
 
     @Test fun savedPositionOnSequentialStreamRestartsVisiblyWithoutNonzeroRange() = fixture { server, db ->
