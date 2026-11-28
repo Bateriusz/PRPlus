@@ -40,4 +40,7 @@ interface ArchiveSource {
 // A named public observation must not replace the ordinary directory checkpoint.
 internal interface ScopedObservation : ArchiveSource {
     val checkpointScope: String
+    val programmeRoute: ProgrammeRouteAdmission? get() = null
 }
+
+internal data class ProgrammeRouteAdmission(val programme: ArchiveId, val confirmedPath: String)

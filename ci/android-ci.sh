@@ -157,5 +157,27 @@ for animation in window_animation_scale transition_animation_scale animator_dura
 done
 
 phase=gradle-instrumentation
-timeout --kill-after=20s 12m "${gradle[@]}" :app:connectedDebugAndroidTest 2>&1 | tee "$root/gradle.log"
+# Retain these two APKs on this disposable emulator long enough for run-as.
+timeout --kill-after=20s 12m "${gradle[@]}" \
+    -Pandroid.injected.androidTest.leaveApksInstalledAfterRun=true \
+    :app:connectedDebugAndroidTest 2>&1 | tee "$root/gradle.log"
+
+# Export only known fixture images after the test gate succeeds. Before this
+# phase, preserve the original test/runner failure attribution and diagnostics.
+phase=ui-evidence
+mkdir -p "$root/ui-screenshots"
+missing=0
+for image in home link-preview programme-complete; do
+    output="$root/ui-screenshots/$image.png"
+    if timeout 10s "${adb[@]}" exec-out run-as pl.prplus.archive cat "files/prplus-ui-$image.png" \
+        > "$output.part" 2>> "$root/ui-screenshots/export.log" &&
+        python3 ci/android-report.py validate-ui-image "$output.part"; then
+        mv "$output.part" "$output"
+    else
+        rm -f -- "$output.part"
+        printf 'UI screenshot unavailable or invalid: %s\n' "$image" >> "$root/ui-screenshots/export.log"
+        missing=1
+    fi
+done
+if ((missing)); then exit 1; fi
 phase=finished

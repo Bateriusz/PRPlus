@@ -47,6 +47,8 @@ dependencies {
     implementation(libs.compose.material3)
     implementation(libs.compose.ui)
 
+    debugImplementation(libs.compose.ui.test.manifest)
+
     testImplementation(libs.junit)
     testImplementation(libs.mockwebserver)
 

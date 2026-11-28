@@ -38,19 +38,31 @@ class ArchiveRepository(
             PolishSearch.prefixMatch(query)?.let { database.search(it, limit) }.orEmpty()
         }
 
+    internal suspend fun observationStatus(namespace: ArchiveNamespace, scope: String): IndexStatus =
+        withContext(io) { database.status(namespace, scope) }
+
+    internal suspend fun programmeImportPath(programme: ArchiveId): String? =
+        withContext(io) { database.programmeImportPath(programme) }
+
+    internal suspend fun programmeEpisodeCount(programme: ArchiveId): Long =
+        withContext(io) { database.programmeEpisodeCount(programme) }
+
+    suspend fun entry(key: EntryKey): ArchiveEntry? = withContext(io) { database.entry(key) }
+
     suspend fun entries(
         namespace: ArchiveNamespace,
         kind: EntryKind,
         parent: EntryKey? = null,
         limit: Int = 100,
+        offset: Int = 0,
     ): List<ArchiveEntry> = withContext(io) {
-        require(limit in 1..500)
+        require(limit in 1..500 && offset >= 0)
         if (parent != null) {
             require(parent.id.namespace == namespace)
             require(kind == EntryKind.PROGRAMME && parent.kind == EntryKind.STATION ||
                 kind == EntryKind.EPISODE && parent.kind == EntryKind.PROGRAMME)
         }
-        database.entries(namespace, kind, parent, limit)
+        database.entries(namespace, kind, parent, limit, offset)
     }
 
     /**
@@ -67,7 +79,8 @@ class ArchiveRepository(
         val coroutine = currentCoroutineContext()
         coroutine.ensureActive()
         val namespace = source.namespace
-        val checkpoint = (source as? ScopedObservation)?.checkpointScope
+        val scoped = source as? ScopedObservation
+        val checkpoint = scoped?.checkpointScope
         require(checkpoint == null || mode == RefreshMode.OBSERVATIONAL)
         val attemptAt = now()
         var expected = database.begin(namespace, mode, restart, attemptAt, checkpoint)
@@ -99,7 +112,7 @@ class ArchiveRepository(
                 is ArchiveReply.Page -> {
                     expected = try {
                         validate(response, expected)
-                        database.apply(expected, response, now(), coroutine::ensureActive)
+                        database.apply(expected, response, now(), scoped?.programmeRoute, coroutine::ensureActive)
                             ?: return@withContext database.status(namespace, checkpoint)
                     } catch (invalid: InvalidPage) {
                         database.reject(expected, invalid.failure)
