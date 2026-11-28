@@ -31,6 +31,5 @@ class MainActivitySmokeTest {
         compose.onNodeWithText(compose.activity.getString(R.string.unofficial_notice))
             .performScrollTo()
             .assertIsDisplayed()
-        org.junit.Assert.fail("PRP-3 diagnostic probe: intentional failure on draft only")
     }
 }
