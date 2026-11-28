@@ -39,6 +39,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import pl.prplus.archive.R
+import pl.prplus.archive.library.ResumeNotice
 import java.util.Locale
 
 @Composable
@@ -118,6 +119,10 @@ internal fun FullArchivePlayer(state: ArchivePlayerState, playback: ArchivePlaye
                 Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                 color = if (state.phase == PlayerPhase.ERROR) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
             )
+            state.resumeNotice?.let {
+                val label = if (it == ResumeNotice.RESTARTED_NO_SEEK) R.string.library_restart_no_seek else R.string.library_restart_changed
+                Text(stringResource(label), Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+            }
             if (state.phase == PlayerPhase.BUFFERING) LinearProgressIndicator(Modifier.fillMaxWidth())
             val duration = state.durationMs?.takeIf { it > 0 }
             if (state.canSeek && duration != null) {

@@ -18,6 +18,7 @@ import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import pl.prplus.archive.library.ResumeNotice
 
 internal data class PlayerPanelRequest(val revision: Int = 0, val show: Boolean = false)
 
@@ -37,6 +38,7 @@ internal data class ArchivePlayerState(
     val issue: PlaybackIssue? = null,
     val selectionFailed: Boolean = false,
     val connectionFailed: Boolean = false,
+    val resumeNotice: ResumeNotice? = null,
 )
 
 /** Foreground activity control only; the Service owns the player and audio lifetime. */
@@ -67,6 +69,10 @@ internal class ArchivePlayerController(context: Context) {
         _state.value = _state.value.copy(connectionFailed = false)
         val pending = MediaController.Builder(app, SessionToken(app, ComponentName(app, ArchivePlaybackService::class.java)))
             .setListener(object : MediaController.Listener {
+                override fun onExtrasChanged(controller: MediaController, extras: Bundle) {
+                    if (this@ArchivePlayerController.controller === controller) publish()
+                }
+
                 override fun onDisconnected(controller: MediaController) {
                     if (this@ArchivePlayerController.controller === controller) {
                         disconnect()
@@ -93,13 +99,32 @@ internal class ArchivePlayerController(context: Context) {
     }
 
     fun disconnect() {
+        val flush = controller?.sendCustomCommand(FLUSH_LISTENING, Bundle.EMPTY)
         commandGeneration++
         handler.removeCallbacks(pollPosition)
         controller?.removeListener(listener)
         controller = null
         val pending = connection
         connection = null
-        if (pending != null) MediaController.releaseFuture(pending)
+        if (pending != null) {
+            var released = false
+            val release = Runnable {
+                if (!released) {
+                    released = true
+                    MediaController.releaseFuture(pending)
+                }
+            }
+            if (flush == null) release.run()
+            else {
+                // Give the service a bounded opportunity to capture the lifecycle
+                // position before disposing the old Activity's connection.
+                handler.postDelayed(release, 1_000L)
+                flush.addListener({
+                    handler.removeCallbacks(release)
+                    release.run()
+                }, ContextCompat.getMainExecutor(app))
+            }
+        }
         _state.value = _state.value.copy(connected = false)
     }
 
@@ -174,6 +199,9 @@ internal class ArchivePlayerController(context: Context) {
             },
             issue = playbackError?.playbackIssue(),
             selectionFailed = _state.value.selectionFailed,
+            resumeNotice = player.sessionExtras.getString(RESUME_NOTICE)?.let { value ->
+                ResumeNotice.entries.firstOrNull { it.name == value }
+            },
         )
     }
 }

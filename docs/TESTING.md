@@ -88,6 +88,12 @@ without a device, run `python3 -B -m unittest discover -s ci -p 'test_*.py'`.
 
 See [archived playback and physical checklist](PLAYBACK.md) for the original test-only MP3, loopback TLS fixture, and Play/service validation.
 
+The listening-history device test compares the committed Room row with the
+raw player's user-pause position, not the controller's extrapolated UI clock.
+It also observes an actual automatic seek to each episode's different durable
+offset after both the service and Room have reopened. The debug observation seam
+does not control playback; commands still go through the actual app and session.
+
 Do not require production endpoints, private credentials or copyrighted audio for deterministic tests.
 
 ## Failure diagnostics and review

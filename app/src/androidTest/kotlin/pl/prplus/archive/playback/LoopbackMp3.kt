@@ -20,6 +20,7 @@ import java.net.Proxy
 import java.net.Socket
 import java.net.SocketAddress
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import javax.net.SocketFactory
 
@@ -45,6 +46,9 @@ internal class LoopbackMp3 : Closeable {
     @Volatile
     var mode = Mode.RANGE
 
+    @Volatile
+    var firstResponseGate: CountDownLatch? = null
+
     val source: ArchiveMp3Source
 
     init {
@@ -57,6 +61,7 @@ internal class LoopbackMp3 : Closeable {
                 ifRangeHeaders += request.getHeader("If-Range").orEmpty()
                 val range = header?.substringAfter("bytes=")?.substringBefore("-")?.toLongOrNull() ?: 0
                 requests += request.path to range
+                if (range == 0L) firstResponseGate?.await(10, TimeUnit.SECONDS)
                 return when (mode) {
                     Mode.GONE -> MockResponse().setResponseCode(410)
                     Mode.DISCONNECT -> MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST)

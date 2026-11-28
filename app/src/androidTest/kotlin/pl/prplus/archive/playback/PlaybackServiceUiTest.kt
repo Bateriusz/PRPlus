@@ -60,6 +60,7 @@ import pl.prplus.archive.catalog.PublicRadioArchive
 import pl.prplus.archive.catalog.RefreshMode
 import pl.prplus.archive.catalog.Station
 import pl.prplus.archive.saveUiScreenshot
+import pl.prplus.archive.library.PersonalLibraries
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -164,6 +165,9 @@ class PlaybackServiceUiTest {
                 onMain { context.stopService(android.content.Intent(context, ArchivePlaybackService::class.java)) }
                 instrumentation.waitForIdleSync()
                 LocalPlaybackFixture.configuration = null
+                val personalName = libraryNameForTest(database)
+                runBlocking { PersonalLibraries.takeForTest(personalName)?.close() }
+                context.deleteDatabase(personalName)
                 context.deleteDatabase(database)
             }
         }
@@ -221,6 +225,9 @@ class PlaybackServiceUiTest {
                 onMain { context.stopService(android.content.Intent(context, ArchivePlaybackService::class.java)) }
                 instrumentation.waitForIdleSync()
                 LocalPlaybackFixture.configuration = null
+                val personalName = libraryNameForTest(database)
+                runBlocking { PersonalLibraries.takeForTest(personalName)?.close() }
+                context.deleteDatabase(personalName)
                 context.deleteDatabase(database)
             }
         }
