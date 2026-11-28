@@ -4,7 +4,7 @@ This is a proposal, not a description of implemented code. Finalize the source d
 
 ## System boundary
 
-Prefer a self-contained Android client with direct authorized access to Polish Radio's public catalog and media infrastructure. The actual endpoints, stable identifiers, metadata coverage, seek support and permission are unknown. Do not hardcode assumptions before the research.
+Prefer a self-contained Android client with direct authorized access to Polish Radio's public catalog and media infrastructure. Discover actual catalogue/API and media hosts using both Rocka klasyka według Wiernika and Strefa Dread. The logical archive boundary, shared or separate hosting, stable identifiers, enumeration, metadata coverage, seek support and permission are unknown. A common CDN hostname is not enough to prove a common catalogue. Do not hardcode assumptions before the research.
 
 ```mermaid
 flowchart TD
@@ -12,7 +12,10 @@ flowchart TD
     VM --> Catalog[Catalog repository]
     Catalog --> Adapter[Authorized source adapter]
     Adapter --> PR[Polish Radio catalog]
-    Catalog --> DB[(Room metadata cache)]
+    Catalog --> Index[Archive enumeration and refresh]
+    Index --> Adapter
+    Index --> DB[(Searchable metadata index)]
+    Catalog --> DB
     VM --> Library[Local library repository]
     Library --> DB2[(Room favourites and history)]
     UI --> Controller[Media3 controller]
@@ -25,9 +28,10 @@ Arrows to source systems are conditional on research/authorization. Local reposi
 
 ## Proposed components
 
-- **UI:** Compose, Material 3, navigation, ViewModels with immutable observable state; station/programme/episode screens, player, personal library.
+- **UI:** Compose, Material 3, navigation, ViewModels with immutable observable state; station/programme/episode screens, global search independent of station selection, player, personal library; expose partial index and freshness states.
 - **Data:** OkHttp and explicit source adapter, normalized station/programme/episode models, paging and error classification. Retain source IDs, timestamps, provenance and explicit media-unavailable state. Avoid speculative API details.
-- **Persistence:** Room for metadata cache, favourites and listening history. Distinct retention policies. Migrations when schemas change. No persistent audio storage.
+- **Indexing/search:** Enumerate the entire authorized logical archive, not a curated list. Page to completion with checkpoints, deduplicate stable source IDs, resume interrupted imports and refresh changes/removals incrementally. Reconcile source counts or other coverage evidence; report partial coverage rather than assuming completeness. Provide efficient global programme/episode queries (e.g. Room FTS or indexed normalized fields) with Polish text handling and title variants. Do not fetch media solely for metadata indexing.
+- **Persistence:** Room for searchable metadata index/cache, favourites and listening history (or justified index alternative from PRP-1). Distinct retention policies. Migrations when schemas change. No persistent audio storage.
 - **Playback:** AndroidX Media3 ExoPlayer hosted in MediaSessionService, controlled through MediaController; audio focus, media notification, lifecycle, interruptions and resume handled centrally.
 - **Test seams:** Injectable source/repository/clock where appropriate; synthetic fixtures, local HTTP/MockWebServer, fake catalog for UI and real playback instrumentation.
 
@@ -35,7 +39,7 @@ Start with a single app Gradle module and logical packages; split only when just
 
 ## Backend decision
 
-Do not deploy a backend by default. PRP-1 must document direct client feasibility and alternatives, with rights and operational costs. If a custom backend is genuinely required (e.g. authorized indexing), propose an explicit architecture decision and obtain approval before implementation; do not use it to bypass restrictions or mirror media.
+Do not deploy a backend by default. PRP-1 must document direct client feasibility and alternatives, including archive size, enumeration cost, on-device storage, refresh/request load, global search completeness, rights and operational costs. If a custom backend is genuinely required (e.g. authorized indexing), propose an explicit architecture decision and obtain approval before implementation; do not use it to bypass restrictions or mirror media.
 
 ## Security and privacy
 

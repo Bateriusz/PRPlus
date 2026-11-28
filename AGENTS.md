@@ -2,7 +2,7 @@
 
 ## Mission and scope
 
-Build a native Android Studio project for archived Polish Radio broadcasts. Follow the scope in docs/REQUIREMENTS.md and the dependency order in docs/ROADMAP.md. Do not add live radio, music recognition, integration with Rolls & Rocks, user accounts, persistent audio downloads or a custom backend without an approved scope change. Research facts must be verified, not invented.
+Build a native Android Studio project for archived Polish Radio broadcasts. Follow the scope in docs/REQUIREMENTS.md and the dependency order in docs/ROADMAP.md. Do not add live radio, music recognition, integration with Rolls & Rocks, user accounts, persistent audio downloads or a custom backend without an approved scope change. Research facts must be verified, not invented. Rocka klasyka według Wiernika (wg Wiernika) and Strefa Dread are mandatory reference programmes for discovering the archive; never hardcode them as the catalog limit. The product must index all programmes and episodes discoverable through the authorized identified logical archive and support global search across it. Document coverage gaps or blockers; do not silently substitute a curated subset or claim a partial index is complete.
 
 ## Workflow
 

@@ -15,11 +15,12 @@ Run on pull_request, push to main and manual dispatch. For Gradle Managed Device
 
 ## Test strategy
 
-- Unit: metadata mapping, nullable fields, identity/deduplication, pagination, sorting/filtering, retry/error classification, time zone and resume behavior.
-- Integration: local HTTP/MockWebServer with synthetic catalog and original/synthetic short audio fixtures; range/non-range requests, redirects, failures, disconnects, malformed payloads and cache behavior.
-- Instrumented: real app launch, Compose navigation/search/error flows, real player decoding and seek/state transitions, background/service/notification behaviors where testable, local persistence across restart.
+- Unit: metadata mapping, nullable fields, identity/deduplication, pagination termination, global search with Polish case/diacritics and title variants, index coverage/status, sorting/filtering, retry/error classification, time zone and resume behavior.
+- Integration: local HTTP/MockWebServer with synthetic catalog and original/synthetic short audio fixtures; range/non-range requests, redirects, failures, disconnects, malformed payloads, interrupted/resumed full archive enumeration, incremental refresh/removals, offline index queries and cache behavior.
+- Instrumented: real app launch, Compose navigation/search/error flows (global search before selecting a station, both reference programmes plus unrelated synthetic programmes beyond the first page, incomplete index state), real player decoding and seek/state transitions, background/service/notification behaviors where testable, local persistence across restart.
 - Physical: actual audible output, Bluetooth, interruptions, screen lock, battery and long-session behavior, ergonomics and supported devices. Document device/Android version and observed results. Emulator alone cannot establish these.
-- Live-source probes: separate optional PRP-9 workflow; limited authorized sample, classify upstream outages/drift; never required for PR build/test gates.
+- Live-source probes: separate optional PRP-9 workflow; limited authorized sample including both references, classify upstream outages/drift and catalogue coverage signals; never required for PR build/test gates.
+- MVP acceptance: verify both Rocka klasyka według Wiernika and Strefa Dread through the real authorized index and playback path, along with unrelated programmes. Compare index coverage to PRP-1/PRP-4 enumeration evidence and disclose gaps. Use synthetic metadata/audio fixtures for deterministic CI, not copied broadcasts.
 
 Do not require production endpoints, private credentials or copyrighted audio for deterministic tests.
 
