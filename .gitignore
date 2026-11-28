@@ -34,3 +34,6 @@ secrets.properties
 # OS noise
 .DS_Store
 Thumbs.db
+
+# Python CI helper cache
+__pycache__/

@@ -1,0 +1,93 @@
+"""Local, deterministic checks of the CI evidence gate (no SDK or network)."""
+
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+
+SCRIPT = Path(__file__).with_name("android-report.py").resolve()
+
+
+class EvidenceGate(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.repo = Path(temporary.name)
+        self.evidence = self.repo / "evidence"
+        self.evidence.mkdir()
+        self.xml = self.repo / "app/build/outputs/androidTest-results/connected/debug"
+        self.xml.mkdir(parents=True)
+
+    def report(self, rc, phase="gradle-instrumentation"):
+        return subprocess.run(
+            [sys.executable, str(SCRIPT),
+             "instrumentation", str(self.evidence), phase, str(rc)],
+            cwd=self.repo, text=True, capture_output=True, check=False,
+        )
+
+    def xml_case(self, klass="pl.prplus.archive.Example", body=""):
+        (self.xml / "TEST-device.xml").write_text(
+            f'<testsuite><testcase name="smoke" classname="{klass}">{body}</testcase></testsuite>',
+            encoding="utf-8",
+        )
+
+    def test_actual_case_can_pass(self):
+        self.xml_case()
+        result = self.report(0)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("application_test_cases=1", result.stdout)
+        self.assertTrue((self.evidence / "junit-xml/TEST-device.xml").is_file())
+
+    def test_no_or_skipped_tests_are_not_green(self):
+        self.assertNotEqual(self.report(0).returncode, 0)
+        self.xml_case(body="<skipped/>")
+        result = self.report(0)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("NO APPLICATION TEST RESULTS", result.stdout)
+
+    def test_failed_case_has_specific_attribution(self):
+        self.xml_case(body="<failure>deliberate evidence fixture</failure>")
+        result = self.report(17)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("command_exit_code=17", result.stdout)
+        self.assertIn("failed_test=pl.prplus.archive.Example.smoke", result.stdout)
+
+    def test_runner_failure_is_not_an_application_failure(self):
+        self.xml_case("com.android.tools.utp.DeviceUnavailable", "<error/>")
+        result = self.report(1)
+        self.assertIn("RUNNER, DEVICE OR GRADLE FAILURE", result.stdout)
+        self.assertNotIn("failed_test=", result.stdout)
+
+    def test_symlink_is_not_uploaded(self):
+        private = self.repo / "not-evidence.xml"
+        private.write_text("<not-evidence/>", encoding="utf-8")
+        (self.xml / "TEST-leaked.xml").symlink_to(private)
+        self.assertNotEqual(self.report(0).returncode, 0)
+        self.assertFalse((self.evidence / "junit-xml/TEST-leaked.xml").exists())
+
+
+    def test_stale_failed_application_xml_does_not_blame_test_before_kvm(self):
+        self.xml_case(body="<failure>old application failure</failure>")
+        result = self.report(6, "kvm")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("INFRASTRUCTURE FAILURE", result.stdout)
+        self.assertIn("application_test_cases=0", result.stdout)
+        self.assertNotIn("failed_test=", result.stdout)
+        self.assertFalse((self.evidence / "junit-xml").exists())
+
+    def test_previous_pass_xml_cannot_make_new_empty_run_green(self):
+        self.xml_case()
+        self.assertEqual(self.report(0).returncode, 0)
+        result = subprocess.run(
+            [sys.executable, str(SCRIPT), "prepare", "instrumentation", str(self.evidence)],
+            cwd=self.repo, text=True, capture_output=True, check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(self.xml.exists())
+        self.assertFalse((self.evidence / "junit-xml").exists())
+        self.assertEqual(len(list(self.repo.glob("prplus-previous-*/**/TEST-device.xml"))), 2)
+        result = self.report(0, "finished")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("NO APPLICATION TEST RESULTS", result.stdout)

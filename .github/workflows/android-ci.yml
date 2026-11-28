@@ -1,0 +1,76 @@
+name: Android CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  PRPLUS_EVENT_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+  PRPLUS_EVENT_BASE: ${{ github.event.pull_request.base.sha || 'not-a-pr' }}
+
+jobs:
+  android-build:
+    name: android-build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install and verify pinned build toolchain
+        timeout-minutes: 8
+        run: |
+          mkdir -p "$RUNNER_TEMP/prplus-ci"
+          bash ci/android-toolchain.sh build 2>&1 | tee "$RUNNER_TEMP/prplus-ci/toolchain.log"
+      - name: Build APK, run JVM tests and lint
+        run: bash ci/android-ci.sh build
+      - name: Upload build APK and reports
+        if: ${{ !cancelled() }}
+        timeout-minutes: 4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-build-evidence
+          path: ${{ runner.temp }}/prplus-ci/
+          if-no-files-found: warn
+          retention-days: 14
+          include-hidden-files: false
+
+  android-instrumentation:
+    name: android-instrumentation
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install and verify pinned Android emulator toolchain
+        timeout-minutes: 10
+        run: |
+          mkdir -p "$RUNNER_TEMP/prplus-ci"
+          bash ci/android-toolchain.sh instrumentation 2>&1 | tee "$RUNNER_TEMP/prplus-ci/toolchain.log"
+      - name: Run instrumented tests on a KVM emulator
+        run: bash ci/android-ci.sh instrumentation
+      - name: Upload device test and failure evidence
+        if: ${{ !cancelled() }}
+        timeout-minutes: 4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-instrumentation-evidence
+          path: ${{ runner.temp }}/prplus-ci/
+          if-no-files-found: warn
+          retention-days: 14
+          include-hidden-files: false
