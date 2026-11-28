@@ -1,5 +1,7 @@
 package pl.prplus.archive.ui
 
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -54,6 +56,14 @@ class ArchiveBrowserUiTest {
         ui.onNodeWithText(text).performClick()
     }
 
+    private fun showCollectionHeading(title: String) {
+        // An episode row also carries the exact name of its programme.
+        // Check the actual accessible collection title rather than either row.
+        val heading = hasText(title) and SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading)
+        ui.onNodeWithTag("archive-screen").performScrollToNode(heading)
+        ui.onNode(heading).assertIsDisplayed()
+    }
+
     private fun show(text: String) {
         ui.onNodeWithTag("archive-screen").performScrollToNode(hasText(text))
         ui.onNodeWithText(text).assertIsDisplayed()
@@ -79,7 +89,7 @@ class ArchiveBrowserUiTest {
         launch()
         clickRow("third")
         clickRow("wiernik")
-        show("Rocka klasyka według Wiernika")
+        showCollectionHeading("Rocka klasyka według Wiernika")
         // Rows are descending by broadcast time, with missing media explicitly marked.
         clickRow("wiernik-latest")
         show("Nocne granie")
@@ -133,13 +143,13 @@ class ArchiveBrowserUiTest {
         show("Sprawdź link przed dodaniem")
         ui.runOnIdle { assertEquals(0, fixture.importCalls) }
         clickText("Dodaj do katalogu")
-        show("Zagubiona audycja")
+        showCollectionHeading("Zagubiona audycja")
         clickRow("unlisted-ep")
         show("Publiczny link MP3")
         ui.onNodeWithText("Wstecz").performClick()
         ui.onNodeWithText("Wstecz").performClick()
         clickRow("unlisted")
-        show("Zagubiona audycja")
+        showCollectionHeading("Zagubiona audycja")
         ui.runOnIdle { assertEquals(1, fixture.importCalls) }
     }
 

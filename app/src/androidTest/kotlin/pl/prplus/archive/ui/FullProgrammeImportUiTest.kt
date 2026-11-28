@@ -3,6 +3,8 @@ package pl.prplus.archive.ui
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -91,7 +93,7 @@ class FullProgrammeImportUiTest {
             ui.waitUntil(8_000) { !model.state.value.loading }
             click("Dodaj do katalogu")
             ui.waitUntil(20_000) { stoppedAtEleven.get() && model.state.value.route.kind == ArchiveScreenKind.PROGRAMME }
-            show("Rocka klasyka według Wiernika")
+            showCollectionHeading("Rocka klasyka według Wiernika")
             ui.onNodeWithTag("archive-screen").performScrollToNode(hasTestTag("row:trojka:9101:100001"))
             ui.onNodeWithTag("row:trojka:9101:100001").assertIsDisplayed()
             click("Zatrzymaj")
@@ -114,13 +116,13 @@ class FullProgrammeImportUiTest {
                 resumedReachedTwelve.get() && model.state.value.route.kind == ArchiveScreenKind.PROGRAMME &&
                     !model.state.value.loading
             }
-            show("Rocka klasyka według Wiernika")
+            showCollectionHeading("Rocka klasyka według Wiernika")
             assertEquals((1..11).toList() + listOf(11, 12), calls.toList())
             continueAfterInspection.complete(Unit)
             ui.waitUntil(35_000) { model.state.value.work == null && model.state.value.status?.counts?.episodes == 312L }
             assertEquals(ArchiveScreenKind.PROGRAMME, model.state.value.route.kind)
             ui.waitUntil(8_000) { model.state.value.programmeImport?.complete == true }
-            show("Rocka klasyka według Wiernika")
+            showCollectionHeading("Rocka klasyka według Wiernika")
             show("Zapisane odcinki tej audycji: 312")
             show("Pobrano wszystkie strony tej audycji.")
             show("Cały zapisany katalog nadal może być niepełny.")
@@ -203,6 +205,14 @@ class FullProgrammeImportUiTest {
             if (!firstClosed) repository.close()
             context.deleteDatabase(database)
         }
+    }
+
+    private fun showCollectionHeading(title: String) {
+        // An episode row also carries the exact name of its programme.
+        // Check the actual accessible collection title rather than either row.
+        val heading = hasText(title) and SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading)
+        ui.onNodeWithTag("archive-screen").performScrollToNode(heading)
+        ui.onNode(heading).assertIsDisplayed()
     }
 
     private fun show(text: String) {
