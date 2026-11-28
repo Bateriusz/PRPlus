@@ -7,6 +7,7 @@ import androidx.annotation.OptIn
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isEnabled
@@ -15,6 +16,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
@@ -121,7 +123,7 @@ class PersonalLibraryPlaybackUiTest {
                     "switch=$beforeSwitch savedFirst=${savedFirst.positionMs}; " +
                         "pause=$rawPause controller=$controllerEstimate savedSecond=${savedSecond.positionMs}",
                 )
-                compose.onNodeWithText(context.getString(R.string.player_stop)).performClick()
+                compose.onNodeWithText(context.getString(R.string.player_stop)).performScrollTo().performClick()
             }
         }
         assertTrue(firstServiceDestroyed.await(8, TimeUnit.SECONDS))
@@ -273,7 +275,7 @@ class PersonalLibraryPlaybackUiTest {
                 assertFalse(onMain { control.isCurrentMediaItemSeekable })
                 assertTrue(onMain { control.currentPosition < 4_000 })
                 assertEquals(listOf(0L), server.requests.map { it.second })
-                compose.onNodeWithText(context.getString(R.string.player_stop)).performClick()
+                compose.onNodeWithText(context.getString(R.string.player_stop)).performScrollTo().performClick()
             }
         }
     }
@@ -308,7 +310,7 @@ class PersonalLibraryPlaybackUiTest {
                     eventually { onMain { !control.isPlaying } }
                     assertNull(runBlocking { library.history(first.id) })
                     compose.waitUntil(5_000) {
-                        compose.onAllNodes(hasTestTag("archive-mini-toggle") and hasText(context.getString(R.string.archive_play)))
+                        compose.onAllNodes(hasTestTag("archive-mini-toggle") and hasContentDescription(context.getString(R.string.archive_play)))
                             .fetchSemanticsNodes().isNotEmpty()
                     }
                     compose.onNodeWithTag("archive-mini-toggle").performClick()
@@ -457,7 +459,7 @@ class PersonalLibraryPlaybackUiTest {
     }
 
     private fun openProgramme() { clickRow(station.id.sourceKey); clickRow(programme.id.sourceKey) }
-    private fun back() = compose.onNodeWithText(context.getString(R.string.archive_back)).performClick()
+    private fun back() = compose.onNodeWithTag("archive-back").performClick()
     private fun id(value: String) = ArchiveId(PublicRadioArchive.NAMESPACE, value)
     private fun personalTag(id: ArchiveId) = "personal:${id.namespace.value}:${id.sourceKey}"
     private fun personalCard(id: ArchiveId) {
@@ -471,6 +473,15 @@ class PersonalLibraryPlaybackUiTest {
     }
 
     private fun click(label: String) {
+        val tab = when (label) {
+            context.getString(R.string.library_favourites) -> "favourites"
+            context.getString(R.string.library_history) -> "history"
+            else -> null
+        }
+        if (tab != null) {
+            compose.onNodeWithTag("archive-tab-$tab").performClick()
+            return
+        }
         scrollTo(hasText(label))
         compose.onNodeWithText(label).performClick()
     }

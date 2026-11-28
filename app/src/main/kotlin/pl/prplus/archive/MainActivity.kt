@@ -1,13 +1,18 @@
 package pl.prplus.archive
 
 import android.content.Intent
+import android.content.res.Configuration
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.viewmodel.initializer
@@ -19,7 +24,9 @@ import pl.prplus.archive.playback.openAppLibrary
 import pl.prplus.archive.ui.ArchiveBrowserModel
 import pl.prplus.archive.ui.ArchiveBrowserScreen
 import pl.prplus.archive.ui.LocalArchiveBrowserData
+import pl.prplus.archive.ui.theme.AppearanceSettings
 import pl.prplus.archive.ui.theme.PRPlusTheme
+import pl.prplus.archive.ui.theme.legacyNavigationBackground
 
 class MainActivity : ComponentActivity() {
     private val browser by lazy {
@@ -44,8 +51,34 @@ class MainActivity : ComponentActivity() {
             savedInstanceState?.getBoolean(PANEL_SHOW) ?: false,
         )
         if (savedInstanceState == null) handleIntent(intent)
+        val preferences = AppearanceSettings(applicationContext)
+        val initial = preferences.read()
+        val systemDark = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+        updateSystemBars(initial.useDarkPalette(systemDark))
         setContent {
-            PRPlusTheme { ArchiveBrowserScreen(browser, playback, playerPanel) }
+            var appearance by remember { mutableStateOf(initial) }
+            val dark = appearance.dark()
+            SideEffect { updateSystemBars(dark) }
+            PRPlusTheme(dark) {
+                ArchiveBrowserScreen(browser, playback, playerPanel, appearance) { choice ->
+                    preferences.set(choice)
+                    appearance = choice
+                }
+            }
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun updateSystemBars(dark: Boolean) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            // Activity's default old-API scrim was chosen using the OS mode.
+            // Pair the PRPlus icon mode with the actual scrim on those devices.
+            window.navigationBarColor = legacyNavigationBackground(dark)
+            if (Build.VERSION.SDK_INT == Build.VERSION_CODES.P) window.navigationBarDividerColor = window.navigationBarColor
+        }
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            isAppearanceLightStatusBars = !dark
+            isAppearanceLightNavigationBars = !dark
         }
     }
 

@@ -1,5 +1,7 @@
 # Android tests and CI
 
+The [redesign evidence](UI_DESIGN.md#evidence) adds actual runtime screenshots and tests for theme persistence, physical swipes/taps, multi-tab state, compact and enlarged layouts, IME and system navigation bounds, and synchronized player display.
+
 [Android CI](../.github/workflows/android-ci.yml) runs for pull requests targeting
 `main` (including drafts), pushes to `main`, and manual dispatch. A newer run
 cancels the obsolete run for the same PR or branch/event. The hosted jobs are

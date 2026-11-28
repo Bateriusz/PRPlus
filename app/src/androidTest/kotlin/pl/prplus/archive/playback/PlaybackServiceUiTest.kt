@@ -18,8 +18,8 @@ import androidx.annotation.OptIn
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
-import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -27,6 +27,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
@@ -85,7 +86,12 @@ class PlaybackServiceUiTest {
                     clickRow("fixture-station")
                     clickRow("fixture-programme")
                     clickRow("fixture-episode")
-                    compose.onNodeWithTag("archive-screen").performScrollToNode(hasTestTag("playback-entry"))
+                    compose.waitUntil(8_000) {
+                        try {
+                            compose.onNodeWithTag("archive-screen").performScrollToNode(hasTestTag("playback-entry"))
+                            true
+                        } catch (_: AssertionError) { false }
+                    }
                     compose.onNodeWithTag("playback-entry").assertIsEnabled()
                     assertTrue("Browsing must not fetch audio", fixture.requests.isEmpty())
                     val token = SessionToken(context, ComponentName(context, ArchivePlaybackService::class.java))
@@ -108,7 +114,7 @@ class PlaybackServiceUiTest {
                         compose.onNodeWithTag("archive-player-seek").assertDoesNotExist()
                         saveUiScreenshot("player")
                     } finally { onMain { controller.release() } }
-                    compose.onNodeWithText("Wstecz").performClick()
+                    compose.onNodeWithTag("archive-back").performClick()
                     compose.onNodeWithTag("archive-mini-player").assertIsDisplayed()
                     tapMiniPlayerControl(activity, "archive-mini-toggle")
                     awaitMiniToggleLabel(context.getString(R.string.archive_play))
@@ -193,7 +199,12 @@ class PlaybackServiceUiTest {
                     clickRow("fixture-station")
                     clickRow("fixture-programme")
                     clickRow("fixture-episode")
-                    compose.onNodeWithTag("archive-screen").performScrollToNode(hasTestTag("playback-entry"))
+                    compose.waitUntil(8_000) {
+                        try {
+                            compose.onNodeWithTag("archive-screen").performScrollToNode(hasTestTag("playback-entry"))
+                            true
+                        } catch (_: AssertionError) { false }
+                    }
                     compose.waitUntil(5_000) {
                         compose.onAllNodes(hasTestTag("playback-entry") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
                     }
@@ -208,7 +219,7 @@ class PlaybackServiceUiTest {
                             compose.onAllNodesWithText("Nie wybrano odcinka do odtworzenia.").fetchSemanticsNodes().isNotEmpty()
                         }
                     } else {
-                        compose.onNodeWithText("Zakończ odtwarzanie").performClick()
+                        compose.onNodeWithText("Zakończ odtwarzanie").performScrollTo().performClick()
                         compose.waitUntil(5_000) {
                             compose.onAllNodesWithTag("archive-full-player").fetchSemanticsNodes().isEmpty() &&
                                 compose.onAllNodesWithTag("archive-mini-player").fetchSemanticsNodes().isEmpty()
@@ -259,7 +270,7 @@ class PlaybackServiceUiTest {
 
     private fun awaitMiniToggleLabel(label: String) {
         compose.waitUntil(5_000) {
-            compose.onAllNodes(hasTestTag("archive-mini-toggle") and hasText(label)).fetchSemanticsNodes().isNotEmpty()
+            compose.onAllNodes(hasTestTag("archive-mini-toggle") and hasContentDescription(label)).fetchSemanticsNodes().isNotEmpty()
         }
     }
 
@@ -303,7 +314,12 @@ class PlaybackServiceUiTest {
 
     private fun clickRow(id: String) {
         val tag = "row:$id"
-        compose.onNodeWithTag("archive-screen").performScrollToNode(hasTestTag(tag))
+        compose.waitUntil(8_000) {
+            try {
+                compose.onNodeWithTag("archive-screen").performScrollToNode(hasTestTag(tag))
+                true
+            } catch (_: AssertionError) { false }
+        }
         compose.onNodeWithTag(tag).performClick()
     }
 

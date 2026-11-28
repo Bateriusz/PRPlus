@@ -37,7 +37,7 @@ private fun ArchiveNamespace.syncKey(scope: String?): String =
 internal class InvalidPage(val failure: SourceFailure) : Exception()
 
 internal class ArchiveDatabase(context: Context, name: String?) :
-    SQLiteOpenHelper(context.applicationContext, name, null, 3) {
+    SQLiteOpenHelper(context.applicationContext, name, null, 4) {
 
     override fun onConfigure(db: SQLiteDatabase) {
         db.setForeignKeyConstraintsEnabled(true)
@@ -76,6 +76,7 @@ internal class ArchiveDatabase(context: Context, name: String?) :
         )
         db.execSQL("CREATE INDEX archive_entry_parent ON archive_entry(source, parent_kind, parent_id)")
         db.execSQL("CREATE INDEX archive_entry_generation ON archive_entry(source, generation, kind)")
+        createBrowseIndexes(db)
         db.execSQL("CREATE VIRTUAL TABLE archive_fts USING fts4(search_terms, broadcast_terms, content=archive_entry, tokenize=unicode61)")
         // With external content FTS4 needs old terms before the backing row changes.
         // Deletions caused by the parent foreign key also fire these triggers.
@@ -130,12 +131,29 @@ internal class ArchiveDatabase(context: Context, name: String?) :
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        check(oldVersion in 1..2 && newVersion == 3)
+        check(oldVersion in 1..3 && newVersion == 4)
         if (oldVersion == 1) {
             db.execSQL("ALTER TABLE archive_sync ADD COLUMN skipped_listings INTEGER NOT NULL DEFAULT 0")
             db.execSQL("ALTER TABLE archive_sync ADD COLUMN last_observed_at INTEGER")
         }
-        createProgrammeImports(db)
+        if (oldVersion < 3) createProgrammeImports(db)
+        createBrowseIndexes(db)
+    }
+
+    private fun createBrowseIndexes(db: SQLiteDatabase) {
+        // Avoid sorting the entire local archive to show eight shelf cards.
+        // Partial indexes cover the two ordered entry types without indexing
+        // unrelated rows; the scoped variants also keep parent paging bounded.
+        val titleOrder = "title COLLATE NOCASE, source_id"
+        for ((kind, prefix, order) in listOf(
+            Triple(EntryKind.PROGRAMME, "programmes", titleOrder),
+            Triple(EntryKind.EPISODE, "episodes", "broadcast_wall_time DESC, $titleOrder"),
+        )) {
+            db.execSQL("CREATE INDEX archive_browse_$prefix ON archive_entry(source, $order) WHERE kind='${kind.name}'")
+            db.execSQL(
+                "CREATE INDEX archive_browse_parent_$prefix ON archive_entry(source, parent_kind, parent_id, $order) WHERE kind='${kind.name}'",
+            )
+        }
     }
 
     private fun createProgrammeImports(db: SQLiteDatabase) {
@@ -425,17 +443,8 @@ internal class ArchiveDatabase(context: Context, name: String?) :
         limit: Int,
         offset: Int,
     ): List<ArchiveEntry> {
-        val args = mutableListOf(namespace.value, kind.name)
-        val parentWhere = if (parent == null) "" else {
-            args.addAll(listOf(parent.kind.name, parent.id.sourceKey))
-            " AND parent_kind=? AND parent_id=?"
-        }
-        val sort = if (kind == EntryKind.EPISODE) "broadcast_wall_time DESC, title COLLATE NOCASE, source_id"
-        else "title COLLATE NOCASE, source_id"
-        return readableDatabase.query(
-            "archive_entry", null, "source=? AND kind=?$parentWhere", args.toTypedArray(),
-            null, null, sort, "$limit OFFSET $offset",
-        ).use(::readEntries)
+        val (sql, args) = browseStatement(namespace, kind, parent, limit, offset)
+        return readableDatabase.rawQuery(sql, args).use(::readEntries)
     }
 
     private fun SQLiteDatabase.syncState(namespace: ArchiveNamespace, scope: String?): SyncState = query(
@@ -616,4 +625,26 @@ internal class ArchiveDatabase(context: Context, name: String?) :
             ?: ArchiveMedia.Unknown
         return Episode(id, parent, title, names, timing, number("duration_seconds"), part, media, provenance)
     }
+}
+
+/** SQL and argument pair for the real shelf and catalogue paging statements. */
+internal fun browseStatement(
+    namespace: ArchiveNamespace,
+    kind: EntryKind,
+    parent: EntryKey?,
+    limit: Int,
+    offset: Int,
+): Pair<String, Array<String>> {
+    val args = mutableListOf(namespace.value)
+    val parentWhere = if (parent == null) "" else {
+        args.addAll(listOf(parent.kind.name, parent.id.sourceKey))
+        " AND parent_kind=? AND parent_id=?"
+    }
+    args.addAll(listOf(limit.toString(), offset.toString()))
+    val sort = if (kind == EntryKind.EPISODE) "broadcast_wall_time DESC, title COLLATE NOCASE, source_id"
+        else "title COLLATE NOCASE, source_id"
+    // The literal is a closed enum (never caller-supplied SQL) so SQLite can
+    // prove the partial-index predicate before choosing an ordered plan.
+    val sql = "SELECT * FROM archive_entry WHERE source=? AND kind='${kind.name}'$parentWhere ORDER BY $sort LIMIT ? OFFSET ?"
+    return sql to args.toTypedArray()
 }

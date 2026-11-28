@@ -1,5 +1,7 @@
 # Archived MP3 playback (PRP-6)
 
+Both screens use the [original PRPlus artwork and shell](UI_DESIGN.md). The mini-player shows authoritative elapsed/total time, has separate Open and Play/Pause controls and stays above the combined system navigation/IME boundary. It has no seek action; the full player owns supported seeks.
+
 From an indexed episode, tap **Odtwórz**. This includes episodes added through a
 public programme or episode link even if the programme is absent from station
 directories. Browsing, search, link preview, import and a cold launch do not

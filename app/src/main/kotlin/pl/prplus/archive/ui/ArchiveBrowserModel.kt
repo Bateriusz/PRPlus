@@ -15,6 +15,7 @@ import pl.prplus.archive.catalog.ArchiveId
 import pl.prplus.archive.catalog.ArchiveNamespace
 import pl.prplus.archive.catalog.EntryKey
 import pl.prplus.archive.catalog.EntryKind
+import pl.prplus.archive.catalog.Episode
 import pl.prplus.archive.catalog.EPISODES_PER_PAGE
 import pl.prplus.archive.catalog.MAX_REPORTED_EPISODES
 import pl.prplus.archive.catalog.IndexStatus
@@ -23,7 +24,11 @@ import pl.prplus.archive.catalog.SourceFailure
 import pl.prplus.archive.library.ListeningHistory
 import pl.prplus.archive.library.PersonalLibrary
 
-internal enum class ArchiveScreenKind { HOME, SEARCH, STATION, PROGRAMME, EPISODE, IMPORT, FAVOURITES, HISTORY }
+internal enum class ArchiveScreenKind { HOME, CATALOGUE, SEARCH, STATION, PROGRAMME, EPISODE, IMPORT, FAVOURITES, HISTORY, SETTINGS }
+
+internal enum class ArchiveTab(val root: ArchiveRoute) {
+    HOME(ArchiveRoute.Home), CATALOGUE(ArchiveRoute.Catalogue), FAVOURITES(ArchiveRoute.Favourites), HISTORY(ArchiveRoute.History),
+}
 
 internal data class ArchiveRoute(val kind: ArchiveScreenKind, val id: String? = null) {
     init {
@@ -39,6 +44,8 @@ internal data class ArchiveRoute(val kind: ArchiveScreenKind, val id: String? = 
     companion object {
         val Home = ArchiveRoute(ArchiveScreenKind.HOME)
         val Search = ArchiveRoute(ArchiveScreenKind.SEARCH)
+        val Catalogue = ArchiveRoute(ArchiveScreenKind.CATALOGUE)
+        val Settings = ArchiveRoute(ArchiveScreenKind.SETTINGS)
         val Import = ArchiveRoute(ArchiveScreenKind.IMPORT)
         val Favourites = ArchiveRoute(ArchiveScreenKind.FAVOURITES)
         val History = ArchiveRoute(ArchiveScreenKind.HISTORY)
@@ -57,12 +64,28 @@ internal enum class ArchiveWork { DISCOVERY, IMPORT }
 
 internal data class PersonalRow(val id: ArchiveId, val title: String, val linked: ArchiveRow?, val history: ListeningHistory? = null)
 
+internal data class ArchiveShelves(
+    val recent: List<ArchiveRow> = emptyList(),
+    val continued: List<PersonalRow> = emptyList(),
+    val favourites: List<PersonalRow> = emptyList(),
+    val programmes: List<ArchiveRow> = emptyList(),
+    val featured: ArchiveRow? = null,
+    val featuredProgramme: Programme? = null,
+    val featuredFavourite: Boolean? = null,
+)
+
 internal data class ArchiveBrowserState(
+    val tab: ArchiveTab = ArchiveTab.HOME,
+    val overlay: Boolean = false,
+    val catalogStation: String? = null,
+    val shelves: ArchiveShelves = ArchiveShelves(),
+    val homeLibraryReady: Boolean = false,
     val route: ArchiveRoute = ArchiveRoute.Home,
     val status: IndexStatus? = null,
     val rows: List<ArchiveRow> = emptyList(),
     val detail: ArchiveRow? = null,
     val loading: Boolean = true,
+    val contentReady: Boolean = false,
     val listError: Boolean = false,
     val query: String = "",
     val hasMore: Boolean = false,
@@ -90,13 +113,25 @@ internal class ArchiveBrowserModel(
     private val saved: SavedStateHandle = SavedStateHandle(),
     private val library: PersonalLibrary? = null,
     val hasLibrary: Boolean = library != null,
+    private val beforeHomeLibraryRead: suspend () -> Unit = {},
 ) : ViewModel() {
-    private var stack = saved.get<ArrayList<String>>(ROUTES).orEmpty().mapNotNull(ArchiveRoute::decode)
-        .takeIf { it.firstOrNull() == ArchiveRoute.Home }.orEmpty().ifEmpty { listOf(ArchiveRoute.Home) }
+    private var tab = ArchiveTab.entries.firstOrNull { it.name == saved.get<String>(TAB) } ?: ArchiveTab.HOME
+    private var stack = tabStack(tab)
+    private val pageOffsets = ArchivePageOffsets(saved)
+
+    private fun tabStack(tab: ArchiveTab): List<ArchiveRoute> =
+        (saved.get<ArrayList<String>>("$ROUTES:${tab.name}")
+            ?: saved.get<ArrayList<String>>(ROUTES).takeIf { tab == ArchiveTab.HOME })
+            .orEmpty().mapNotNull(ArchiveRoute::decode).takeIf { it.firstOrNull() == tab.root }
+            ?: listOf(tab.root)
+
+    private fun isOverlay() = stack.any { it in listOf(ArchiveRoute.Search, ArchiveRoute.Import, ArchiveRoute.Settings) }
     private val initialText = saved.get<String>(LINK).orEmpty()
     private val _state = MutableStateFlow(
         ArchiveBrowserState(
-            route = stack.last(),
+            route = stack.last(), tab = tab, overlay = isOverlay(),
+            catalogStation = saved[CATALOG_STATION],
+            homeLibraryReady = stack.last() != ArchiveRoute.Home || !hasLibrary,
             query = saved.get<String>(QUERY).orEmpty(),
             importText = initialText,
             preview = data.preview(initialText),
@@ -105,27 +140,51 @@ internal class ArchiveBrowserModel(
     val state = _state.asStateFlow()
 
     private var listJob: Job? = null
+    private var homeLibraryJob: Job? = null
+    private var homeEpisodes: List<ArchiveRow>? = null
     private var workJob: Job? = null
 
     init {
         reload()
         if (library != null) viewModelScope.launch {
             library.revision.collect {
-                if (_state.value.route.kind in listOf(
-                        ArchiveScreenKind.FAVOURITES, ArchiveScreenKind.HISTORY, ArchiveScreenKind.PROGRAMME, ArchiveScreenKind.EPISODE,
-                    )
-                ) reload()
+                when (_state.value.route.kind) {
+                    ArchiveScreenKind.HOME -> reloadHomeLibrary()
+                    ArchiveScreenKind.FAVOURITES, ArchiveScreenKind.HISTORY,
+                    ArchiveScreenKind.PROGRAMME, ArchiveScreenKind.EPISODE -> reload()
+                    else -> Unit
+                }
             }
         }
     }
 
     fun search() = navigate(ArchiveRoute.Search)
+    fun settings() = navigate(ArchiveRoute.Settings)
     fun open(row: ArchiveRow) = navigate(ArchiveRoute.from(row.key))
-    fun favourites() = navigate(ArchiveRoute.Favourites)
-    fun listeningHistory() = navigate(ArchiveRoute.History)
+
+    fun selectTab(target: ArchiveTab) {
+        if (target == tab) return
+        if (_state.value.work == ArchiveWork.IMPORT) pauseNetworkWork()
+        tab = target
+        saved[TAB] = tab.name
+        stack = tabStack(tab)
+        showRoute()
+    }
+
+    fun chooseStation(id: String?) {
+        if (_state.value.route != ArchiveRoute.Catalogue || _state.value.catalogStation == id) return
+        saved[CATALOG_STATION] = id
+        _state.update { it.copy(catalogStation = id, shelves = ArchiveShelves()) }
+        reload()
+    }
 
     fun toggleFavourite() {
         val programme = _state.value.detail?.entry as? Programme ?: return
+        updateLibrary { toggleFavourite(programme) }
+    }
+
+    fun toggleFeaturedFavourite() {
+        val programme = _state.value.shelves.featuredProgramme ?: return
         updateLibrary { toggleFavourite(programme) }
     }
 
@@ -140,10 +199,11 @@ internal class ArchiveBrowserModel(
     private fun updateLibrary(resetPage: Boolean = false, action: suspend PersonalLibrary.() -> Unit) {
         val store = library ?: return
         val route = _state.value.route
+        val selectedTab = tab
         viewModelScope.launch {
             _state.update { it.copy(libraryError = false) }
             try {
-                if (resetPage) saved["offset:${route.key}"] = 0
+                if (resetPage) pageOffsets.put(selectedTab, route, 0)
                 store.action()
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -181,7 +241,10 @@ internal class ArchiveBrowserModel(
     }
 
     fun back() {
-        if (stack.size <= 1) return
+        if (stack.size <= 1) {
+            selectTab(ArchiveTab.HOME)
+            return
+        }
         if (_state.value.route == ArchiveRoute.Import && _state.value.work == ArchiveWork.IMPORT) pauseNetworkWork()
         stack = stack.dropLast(1)
         showRoute()
@@ -201,10 +264,10 @@ internal class ArchiveBrowserModel(
     }
 
     private fun movePage(delta: Int) {
-        val key = _state.value.route.key
+        val route = _state.value.route
         val offset = (currentOffset().toLong() + delta).coerceIn(0, Int.MAX_VALUE.toLong() - BROWSE_PAGE).toInt()
-        saved["offset:$key"] = offset
-        _state.update { it.copy(offset = offset) }
+        pageOffsets.put(tab, route, offset)
+        _state.update { it.copy(offset = offset, contentReady = false) }
         reload()
     }
 
@@ -300,27 +363,30 @@ internal class ArchiveBrowserModel(
     private fun navigate(route: ArchiveRoute) {
         if (stack.last() != route) {
             // Keep system Back deterministic and bound the saved navigation history.
-            stack = (stack + route).let { if (it.size <= 20) it else listOf(ArchiveRoute.Home) + it.takeLast(19) }
+            stack = (stack + route).let { if (it.size <= 20) it else listOf(tab.root) + it.takeLast(19) }
             showRoute()
         }
     }
 
     private fun showRoute() {
-        saved[ROUTES] = ArrayList(stack.map(ArchiveRoute::key))
+        homeLibraryJob?.cancel()
+        homeEpisodes = null
+        saved["$ROUTES:${tab.name}"] = ArrayList(stack.map(ArchiveRoute::key))
         _state.update {
             it.copy(
-                route = stack.last(), rows = emptyList(), detail = null, hasMore = false,
-                offset = saved.get<Int>("offset:${stack.last().key}") ?: 0,
+                route = stack.last(), tab = tab, overlay = isOverlay(), rows = emptyList(), detail = null, hasMore = false,
+                offset = pageOffsets.get(tab, stack.last()), shelves = ArchiveShelves(),
+                homeLibraryReady = stack.last() != ArchiveRoute.Home || !hasLibrary,
                 continuationLink = saved.get<String>("continuation:${stack.last().key}"),
                 programmeImport = null,
                 personalRows = emptyList(), favourite = null, episodeHistory = null,
-                loading = true, listError = false, libraryError = false, libraryReadError = false,
+                loading = true, contentReady = false, listError = false, libraryError = false, libraryReadError = false,
             )
         }
         reload()
     }
 
-    private fun currentOffset(): Int = saved.get<Int>("offset:${_state.value.route.key}") ?: 0
+    private fun currentOffset(): Int = pageOffsets.get(tab, _state.value.route)
 
     private fun reload(debounce: Boolean = false) {
         val requested = _state.value
@@ -344,7 +410,7 @@ internal class ArchiveBrowserModel(
                     requested.preview?.let { data.importStatus(it) }
                 } else null
                 val rows = when (route.kind) {
-                    ArchiveScreenKind.HOME -> data.rows(EntryKind.STATION, null, limit + 1, offset)
+                    ArchiveScreenKind.HOME, ArchiveScreenKind.CATALOGUE -> data.rows(EntryKind.STATION, null, limit + 1, offset)
                     ArchiveScreenKind.STATION -> data.rows(EntryKind.PROGRAMME, key, limit + 1, offset)
                     ArchiveScreenKind.PROGRAMME -> data.rows(EntryKind.EPISODE, key, limit + 1, offset)
                     ArchiveScreenKind.SEARCH -> if (requested.query.isBlank()) emptyList() else data.search(requested.query, SEARCH_LIMIT)
@@ -361,24 +427,76 @@ internal class ArchiveBrowserModel(
                 val history = if (key?.kind == EntryKind.EPISODE) {
                     readLibrary<ListeningHistory?>(null, ::failed) { it.history(key.id) }
                 } else null
+                val home = if (route == ArchiveRoute.Home) data.rows(EntryKind.EPISODE, null, SHELF_LIMIT, 0) else null
+                val shelves = when (route) {
+                    ArchiveRoute.Home -> shelvesForArchive(checkNotNull(home))
+                    ArchiveRoute.Catalogue -> {
+                        val selected = requested.catalogStation?.let { EntryKey(EntryKind.STATION, ArchiveId(data.namespace, it)) }
+                        ArchiveShelves(programmes = data.rows(EntryKind.PROGRAMME, selected, SHELF_LIMIT, 0))
+                    }
+                    else -> ArchiveShelves()
+                }
+                if (home != null) homeEpisodes = home
                 _state.update {
                     it.copy(
-                        status = if (it.work == ArchiveWork.DISCOVERY) it.status ?: status else status, detail = detail, loading = false,
+                        status = if (it.work == ArchiveWork.DISCOVERY) it.status ?: status else status, detail = detail,
+                        loading = false, contentReady = true,
                         continuationLink = continuation,
                         programmeImport = programmeImport,
                         importStatus = scoped ?: it.importStatus,
                         rows = rows.take(if (route.kind == ArchiveScreenKind.SEARCH) SEARCH_LIMIT else limit),
-                        personalRows = personal.take(limit),
+                        personalRows = personal.take(limit), shelves = shelves,
                         favourite = favourite,
                         episodeHistory = history,
                         libraryReadError = personalFailure,
                         hasMore = route.kind != ArchiveScreenKind.SEARCH && maxOf(rows.size, personal.size) > limit,
                     )
                 }
+                if (home != null) reloadHomeLibrary()
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
                 _state.update { it.copy(loading = false, listError = true) }
+            }
+        }
+    }
+
+    private fun shelvesForArchive(episodes: List<ArchiveRow>) = ArchiveShelves(
+        recent = episodes.filter { (it.entry as Episode).broadcastTime != null },
+        featured = episodes.firstOrNull { it.hasMp3 } ?: episodes.firstOrNull(),
+    )
+
+    private fun reloadHomeLibrary() {
+        val archive = homeEpisodes ?: return
+        if (!hasLibrary) return
+        homeLibraryJob?.cancel()
+        homeLibraryJob = viewModelScope.launch {
+            beforeHomeLibraryRead()
+            var failed = false
+            val base = shelvesForArchive(archive)
+            val continued = readLibrary(emptyList(), { failed = true }) {
+                personalRows(it, ArchiveRoute.History, SHELF_LIMIT, 0)
+                    .filter { row -> row.linked?.hasMp3 == true &&
+                        row.history?.let { !it.completed && it.positionMs > 0 } == true }
+            }
+            val favourites = readLibrary(emptyList(), { failed = true }) { personalRows(it, ArchiveRoute.Favourites, SHELF_LIMIT, 0) }
+            val featured = continued.firstOrNull()?.linked ?: base.featured
+            val programme = (featured?.entry as? Episode)?.let {
+                try {
+                    data.row(EntryKey(EntryKind.PROGRAMME, it.programme))?.entry as? Programme
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    null // A missing catalogue link does not erase the shelves.
+                }
+            }
+            val favourite = programme?.let { readLibrary<Boolean?>(null, { failed = true }) { store -> store.favourite(it.id) } }
+            _state.update {
+                // A completed library query cannot populate another route or
+                // overwrite a newer local catalogue snapshot.
+                if (it.route != ArchiveRoute.Home || homeEpisodes !== archive) it else
+                    it.copy(shelves = base.copy(continued = continued, favourites = favourites, featured = featured,
+                        featuredProgramme = programme, featuredFavourite = favourite), libraryReadError = failed, homeLibraryReady = true)
             }
         }
     }
@@ -432,6 +550,9 @@ internal class ArchiveBrowserModel(
         private const val BROWSE_PAGE = 24
         private const val MAX_LINK_CHARS = 1024
         private const val MAX_SEARCH_CHARS = 256
+        private const val SHELF_LIMIT = 8
+        private const val TAB = "archive-tab"
+        private const val CATALOG_STATION = "archive-catalog-station"
         private const val ROUTES = "archive-routes"
         private const val QUERY = "archive-query"
         private const val LINK = "archive-link"
