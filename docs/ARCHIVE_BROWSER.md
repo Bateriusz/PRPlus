@@ -1,5 +1,7 @@
 # Browsing the archive (PRP-5)
 
+The [artwork-led shell](UI_DESIGN.md) provides independent Home, Audycje, Favourites and History tabs. Top-bar Search still covers the full local index; the new shelves are bounded previews, not catalogue limits.
+
 The Polish interface opens locally and does not refresh Polish Radio merely
 because the app was launched or shared a URL. All catalogue traffic follows
 an explicit foreground button press. Discovery can check up to eight

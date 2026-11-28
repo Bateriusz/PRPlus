@@ -494,7 +494,10 @@ class ArchiveRepositoryTest {
                     )
                     """.trimIndent(),
                 )
-                db.execSQL("CREATE TABLE archive_entry (source TEXT NOT NULL, kind TEXT NOT NULL)")
+                db.execSQL(
+                    "CREATE TABLE archive_entry (source TEXT NOT NULL, kind TEXT NOT NULL, source_id TEXT, " +
+                        "title TEXT, broadcast_wall_time TEXT, parent_kind TEXT, parent_id TEXT)",
+                )
                 db.execSQL("INSERT INTO archive_entry (source, kind) VALUES (?, 'PROGRAMME')", arrayOf(namespace.value))
                 db.execSQL(
                     "INSERT INTO archive_sync (source, generation, mode, revision, cursor, pages) " +
@@ -513,6 +516,50 @@ class ArchiveRepositoryTest {
             }
         } finally {
             context.deleteDatabase(name)
+        }
+        Unit
+    }
+
+    @Test
+    fun legacyCatalogueKeepsRowsAndSearchAndUsesOrderedShelfIndices() = runBlocking {
+        val conditions = listOf(
+            Triple(EntryKind.PROGRAMME, null, "archive_browse_programmes"),
+            Triple(EntryKind.EPISODE, null, "archive_browse_episodes"),
+            Triple(EntryKind.PROGRAMME, third.key, "archive_browse_parent_programmes"),
+            Triple(EntryKind.EPISODE, wiernik.key, "archive_browse_parent_episodes"),
+        )
+        for (version in listOf(2, 3)) {
+            val name = "prp10-migration-$version-${UUID.randomUUID()}.db"
+            try {
+                ArchiveRepository(context, name).use { repo -> repo.seed() }
+                SQLiteDatabase.openDatabase(context.getDatabasePath(name).path, null, SQLiteDatabase.OPEN_READWRITE).use { database ->
+                    conditions.forEach { (_, _, index) -> database.execSQL("DROP INDEX $index") }
+                    if (version == 2) database.execSQL("DROP TABLE archive_programme_import") else database.execSQL(
+                        "INSERT INTO archive_programme_import VALUES (?, ?, ?)",
+                        arrayOf(namespace.value, wiernik.id.sourceKey, "/trojka/audycje/wiernik,9101"),
+                    )
+                    database.version = version
+                }
+                ArchiveRepository(context, name).use { reopened ->
+                    assertEquals(inventoryCounts, reopened.status(namespace).counts)
+                    assertEquals("/trojka/audycje/wiernik,9101".takeIf { version == 3 }, reopened.programmeImportPath(wiernik.id))
+                    assertTrue(reopened.search("rocka klasyka wg wiernika").any { it.key == wiernik.key })
+                    assertEquals(listOf(wiernik), reopened.entries(namespace, EntryKind.PROGRAMME, third.key, 1))
+                    assertTrue(reopened.entries(namespace, EntryKind.EPISODE, wiernik.key, 1).isNotEmpty())
+                }
+                ArchiveDatabase(context, name).use { upgraded ->
+                    val database = upgraded.readableDatabase
+                    assertEquals(4, database.version)
+                    for ((kind, parent, index) in conditions) {
+                        val (sql, args) = browseStatement(namespace, kind, parent, 8, 0)
+                        val plan = database.rawQuery("EXPLAIN QUERY PLAN $sql", args).use { cursor ->
+                            buildList { while (cursor.moveToNext()) add(cursor.getString(3)) }
+                        }.joinToString()
+                        assertTrue("Expected matching ordered index $index; actual: $plan", index in plan)
+                        assertFalse("Sorting would nullify the shelf LIMIT: $plan", "TEMP B-TREE" in plan)
+                    }
+                }
+            } finally { context.deleteDatabase(name) }
         }
         Unit
     }

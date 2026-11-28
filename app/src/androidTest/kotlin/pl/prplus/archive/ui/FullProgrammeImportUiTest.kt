@@ -9,6 +9,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -140,9 +141,9 @@ class FullProgrammeImportUiTest {
             assertEquals(156, items.groupBy { it.broadcastTime?.local?.toLocalDate() }.size)
             assertTrue(items.groupBy { it.broadcastTime?.local?.toLocalDate() }.values.all { it.size == 2 })
 
-            ui.onNodeWithText("Wstecz").performClick()
+            ui.onNodeWithTag("archive-back").performClick()
             show("Anteny: 1 · Audycje: 1 · Odcinki: 312")
-            click("Szukaj w całym archiwum")
+            ui.onNodeWithTag("archive-search").performClick()
             input("archive-query", DATE.minusDays(155).toString())
             ui.waitUntil(10_000) { !model.state.value.loading && model.state.value.rows.size == 2 }
             for (id in listOf(100311, 100312)) {
@@ -216,6 +217,7 @@ class FullProgrammeImportUiTest {
     }
 
     private fun show(text: String) {
+        ui.waitUntil(8_000) { ui.onAllNodesWithTag("archive-screen").fetchSemanticsNodes().isNotEmpty() }
         ui.onNodeWithTag("archive-screen").performScrollToNode(hasText(text))
         ui.onNodeWithText(text).assertIsDisplayed()
     }
@@ -232,7 +234,7 @@ class FullProgrammeImportUiTest {
     }
 
     private fun input(tag: String, text: String) {
-        ui.onNodeWithTag("archive-screen").performScrollToNode(hasTestTag(tag))
+        if (tag != "archive-query") ui.onNodeWithTag("archive-screen").performScrollToNode(hasTestTag(tag))
         val field = ui.onNodeWithTag(tag)
         field.performClick()
         field.performTextReplacement(text)

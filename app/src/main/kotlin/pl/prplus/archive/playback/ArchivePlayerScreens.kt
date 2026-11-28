@@ -1,19 +1,32 @@
 package pl.prplus.archive.playback
 
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.progressSemantics
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -29,47 +42,89 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import pl.prplus.archive.R
 import pl.prplus.archive.library.ResumeNotice
+import pl.prplus.archive.ui.ArchiveArtwork
+import pl.prplus.archive.ui.ArchiveGlyph
 import java.util.Locale
 
 @Composable
 internal fun ArchiveMiniPlayer(state: ArchivePlayerState, playback: ArchivePlayerController, open: () -> Unit) {
     Surface(
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        tonalElevation = 4.dp,
-        modifier = Modifier.fillMaxWidth().testTag("archive-mini-player"),
+        shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp).testTag("archive-mini-player"),
     ) {
-        // The custom bottom bar must include its own system navigation inset.
-        // Scaffold will account for its full measured height only while it is present.
-        Column(Modifier.navigationBarsPadding().padding(horizontal = 12.dp, vertical = 4.dp)) {
-            Text(
-                state.title.ifBlank { stringResource(R.string.player_title) },
-                maxLines = 1, overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
-            )
-            Row(
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                TextButton(onClick = open, modifier = Modifier.heightIn(min = 48.dp).testTag("archive-mini-open")) {
-                    Text(stringResource(R.string.player_open))
+        Column {
+            val track = Modifier.fillMaxWidth().height(3.dp).testTag("archive-mini-progress")
+            val progressRed = MaterialTheme.colorScheme.primary
+            if (state.connected && state.phase == PlayerPhase.BUFFERING) {
+                LinearProgressIndicator(track, color = progressRed, trackColor = MaterialTheme.colorScheme.outlineVariant)
+            } else {
+                val progress = state.progressFraction()
+                val idle = MaterialTheme.colorScheme.outlineVariant
+                Canvas(if (progress == null) track else track.progressSemantics(progress)) {
+                    drawRect(idle)
+                    if (progress != null) drawRect(progressRed, size = Size(size.width * progress, size.height))
                 }
-                TextButton(
-                    onClick = playback::toggle, enabled = state.connected,
-                    modifier = Modifier.heightIn(min = 48.dp).testTag("archive-mini-toggle"),
+            }
+            Row(
+                Modifier.fillMaxWidth().padding(start = 4.dp, end = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                val openDescription = stringResource(R.string.player_open)
+                Row(
+                    Modifier.weight(1f).heightIn(min = 52.dp).clip(RoundedCornerShape(14.dp))
+                        .clickable(onClick = open, role = Role.Button)
+                        .semantics { contentDescription = openDescription }.testTag("archive-mini-open")
+                        .padding(horizontal = 5.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(9.dp),
                 ) {
-                    Text(stringResource(state.toggleLabel()))
+                    ArchiveArtwork(state.programme.ifBlank { state.title }, Modifier.size(43.dp).testTag("archive-mini-art"), showMonogram = false)
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            state.title.ifBlank { stringResource(R.string.player_title) },
+                            fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(playerPosition(state), Modifier.testTag("archive-mini-time"),
+                            style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        val secondary = when {
+                            !state.connected -> stringResource(R.string.player_disconnected)
+                            state.phase in listOf(PlayerPhase.BUFFERING, PlayerPhase.ERROR, PlayerPhase.ENDED) -> stringResource(state.statusLabel())
+                            else -> state.programme
+                        }
+                        if (secondary.isNotBlank()) Text(
+                            secondary, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall,
+                            modifier = Modifier.testTag("archive-mini-status"),
+                            color = if (state.phase == PlayerPhase.ERROR) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                val enabled = state.connected
+                val buttonColor = MaterialTheme.colorScheme.inverseSurface
+                val buttonTint = MaterialTheme.colorScheme.inverseOnSurface
+                IconButton(
+                    onClick = playback::toggle, enabled = enabled,
+                    modifier = Modifier.size(48.dp).clip(CircleShape)
+                        .background(if (enabled) buttonColor else buttonColor.copy(alpha = .25f)).testTag("archive-mini-toggle"),
+                ) {
+                    ArchiveGlyph(state.toggleIcon(), state.toggleLabel(), if (enabled) buttonTint else buttonTint.copy(alpha = .55f))
                 }
             }
         }
@@ -80,25 +135,31 @@ internal fun ArchiveMiniPlayer(state: ArchivePlayerState, playback: ArchivePlaye
 @Composable
 internal fun FullArchivePlayer(state: ArchivePlayerState, playback: ArchivePlayerController, close: () -> Unit) {
     Scaffold(
+        modifier = Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
                 title = { Text(stringResource(R.string.player_title), Modifier.semantics { heading() }) },
                 navigationIcon = {
-                    TextButton(onClick = close, modifier = Modifier.heightIn(min = 48.dp)) {
-                        Text(stringResource(R.string.archive_back))
+                    IconButton(onClick = close, modifier = Modifier.testTag("archive-back")) {
+                        ArchiveGlyph(R.drawable.prp_back, R.string.archive_back)
                     }
                 },
             )
-        }
+        },
     ) { padding ->
         Column(
-            Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(24.dp)
+            Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)
+                .verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 10.dp)
                 .testTag("archive-full-player"),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             if (state.connectionFailed) {
                 Text(stringResource(R.string.player_connection_error), color = MaterialTheme.colorScheme.error)
-                TextButton(onClick = playback::connect) { Text(stringResource(R.string.archive_retry)) }
+                TextButton(onClick = playback::connect, modifier = Modifier.heightIn(min = 48.dp)) {
+                    Text(stringResource(R.string.archive_retry))
+                }
             }
             if (state.selectionFailed) {
                 Text(
@@ -111,11 +172,12 @@ internal fun FullArchivePlayer(state: ArchivePlayerState, playback: ArchivePlaye
                 Text(stringResource(if (state.connected) R.string.player_empty else R.string.player_connecting))
                 return@Column
             }
-            Text(state.title, Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineSmall)
-            if (state.programme.isNotBlank()) Text(state.programme)
-            if (state.station.isNotBlank() && state.station != state.programme) Text(state.station)
+            ArchiveArtwork(state.programme.ifBlank { state.title }, Modifier.widthIn(max = 184.dp).fillMaxWidth(.66f).testTag("archive-full-art"))
+            Text(state.title, Modifier.semantics { heading() }, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.headlineSmall)
+            if (state.programme.isNotBlank()) Text(state.programme, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (state.station.isNotBlank() && state.station != state.programme) Text(state.station, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Text(
-                stringResource(state.statusLabel()),
+                stringResource(if (state.connected) state.statusLabel() else R.string.player_disconnected),
                 Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                 color = if (state.phase == PlayerPhase.ERROR) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
             )
@@ -123,13 +185,13 @@ internal fun FullArchivePlayer(state: ArchivePlayerState, playback: ArchivePlaye
                 val label = if (it == ResumeNotice.RESTARTED_NO_SEEK) R.string.library_restart_no_seek else R.string.library_restart_changed
                 Text(stringResource(label), Modifier.semantics { liveRegion = LiveRegionMode.Polite })
             }
-            if (state.phase == PlayerPhase.BUFFERING) LinearProgressIndicator(Modifier.fillMaxWidth())
+            if (state.connected && state.phase == PlayerPhase.BUFFERING) LinearProgressIndicator(Modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.primary)
             val duration = state.durationMs?.takeIf { it > 0 }
             if (state.canSeek && duration != null) {
                 var slide by remember(state.episodeId, duration) { mutableStateOf<Float?>(null) }
                 val seekLabel = stringResource(R.string.player_seek)
                 Slider(
-                    value = slide ?: (state.positionMs.toDouble() / duration).toFloat().coerceIn(0f, 1f),
+                    value = slide ?: state.progressFraction() ?: 0f,
                     onValueChange = { slide = it },
                     onValueChangeFinished = {
                         slide?.let { playback.seek((it * duration).toLong()) }
@@ -138,23 +200,20 @@ internal fun FullArchivePlayer(state: ArchivePlayerState, playback: ArchivePlaye
                     modifier = Modifier.testTag("archive-player-seek").semantics { contentDescription = seekLabel },
                     enabled = state.connected && state.phase != PlayerPhase.ERROR,
                 )
-            } else if (state.phase in setOf(PlayerPhase.PLAYING, PlayerPhase.PAUSED, PlayerPhase.ENDED)) {
+            } else if (state.connected && state.phase in listOf(PlayerPhase.PLAYING, PlayerPhase.PAUSED, PlayerPhase.ENDED)) {
                 Text(stringResource(R.string.player_non_seekable))
             }
-            Text(
-                stringResource(
-                    R.string.player_position,
-                    playbackTime(state.positionMs),
-                    duration?.let(::playbackTime) ?: stringResource(R.string.player_duration_unknown),
-                ),
-            )
-            Spacer(Modifier.size(4.dp))
+            Text(playerPosition(state), Modifier.testTag("archive-full-time"), style = MaterialTheme.typography.labelLarge)
             Button(
                 onClick = playback::toggle, enabled = state.connected,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("archive-player-toggle"),
-            ) { Text(stringResource(state.toggleLabel())) }
+            ) {
+                ArchiveGlyph(state.toggleIcon(), tint = MaterialTheme.colorScheme.onPrimary)
+                Text(stringResource(state.toggleLabel()), Modifier.padding(start = 8.dp))
+            }
             TextButton(onClick = { playback.stop(); close() }, enabled = state.connected, modifier = Modifier.heightIn(min = 48.dp)) {
-                Text(stringResource(R.string.player_stop))
+                ArchiveGlyph(R.drawable.prp_stop, tint = MaterialTheme.colorScheme.primary)
+                Text(stringResource(R.string.player_stop), Modifier.padding(start = 8.dp))
             }
         }
     }
@@ -165,6 +224,12 @@ private fun ArchivePlayerState.toggleLabel(): Int = when {
     phase == PlayerPhase.ENDED -> R.string.player_replay
     playRequested -> R.string.player_pause
     else -> R.string.archive_play
+}
+
+private fun ArchivePlayerState.toggleIcon(): Int = when {
+    phase == PlayerPhase.ERROR || phase == PlayerPhase.ENDED -> R.drawable.prp_replay
+    playRequested -> R.drawable.prp_pause
+    else -> R.drawable.prp_play
 }
 
 private fun ArchivePlayerState.statusLabel(): Int = when (phase) {
@@ -182,6 +247,21 @@ private fun ArchivePlayerState.statusLabel(): Int = when (phase) {
         PlaybackIssue.NO_SEEK -> R.string.player_shift_failed
         else -> R.string.player_unknown_error
     }
+}
+
+internal fun ArchivePlayerState.progressFraction(): Float? {
+    val total = durationMs?.takeIf { it > 0 } ?: return null
+    return (positionMs.coerceIn(0L, total).toDouble() / total.toDouble()).toFloat()
+}
+
+@Composable
+private fun playerPosition(state: ArchivePlayerState): String {
+    val known = state.durationMs?.takeIf { it > 0 }
+    val position = state.positionMs.coerceIn(0L, known ?: Long.MAX_VALUE)
+    return stringResource(
+        R.string.player_position,
+        playbackTime(position), known?.let(::playbackTime) ?: stringResource(R.string.player_duration_unknown),
+    )
 }
 
 private fun playbackTime(ms: Long): String {

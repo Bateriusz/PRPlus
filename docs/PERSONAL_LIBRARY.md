@@ -1,5 +1,7 @@
 # Personal library and playback resume
 
+[The tabbed shell](UI_DESIGN.md) makes Favourites and History separate destinations. Home can show bounded favourite and continue-listening shelves from these same local records; it writes no new library state unless the person acts or genuinely listens.
+
 Ulubione audycje and Historia słuchania are independent of the rebuildable
 source catalogue. Add or remove a favourite from the programme screen. Open or
 remove a saved entry from its library list; each list can also be cleared after

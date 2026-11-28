@@ -1,5 +1,7 @@
 # Android tests and CI
 
+The [redesign evidence](UI_DESIGN.md#evidence) adds actual runtime screenshots and tests for theme persistence, physical swipes/taps, multi-tab state, compact and enlarged layouts, IME and system navigation bounds, and synchronized player display.
+
 [Android CI](../.github/workflows/android-ci.yml) runs for pull requests targeting
 `main` (including drafts), pushes to `main`, and manual dispatch. A newer run
 cancels the obsolete run for the same PR or branch/event. The hosted jobs are
@@ -93,6 +95,12 @@ raw player's user-pause position, not the controller's extrapolated UI clock.
 It also observes an actual automatic seek to each episode's different durable
 offset after both the service and Room have reopened. The debug observation seam
 does not control playback; commands still go through the actual app and session.
+Playback fixtures await each actual Android service destruction before closing
+their private Room store or loopback server. A bound-controller regression
+exercises the ordering: requesting a stop and waiting for the UI looper to idle
+cannot substitute for the service's final recorder flush and release. Fixture
+controllers own and release the Media3 future even if connection acquisition
+times out; a replacement fixture cannot overwrite another owner's configuration.
 
 Do not require production endpoints, private credentials or copyrighted audio for deterministic tests.
 

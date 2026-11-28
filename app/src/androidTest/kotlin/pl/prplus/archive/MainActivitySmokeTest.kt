@@ -6,6 +6,7 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollToNode
@@ -23,11 +24,15 @@ class MainActivitySmokeTest {
 
     @Test
     fun launcherShowsAccessiblePolishArchiveAndDisclosesPartialCoverage() {
-        compose.onNodeWithText("Archiwum audycji")
+        compose.onNodeWithText("PRPlus")
             .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
             .assertIsDisplayed()
-        compose.onNodeWithText("Dodaj audycję z linku").assertIsDisplayed()
+        compose.onNodeWithTag("archive-settings").assertIsDisplayed()
+        compose.onNodeWithTag("archive-search").assertIsDisplayed()
+        compose.waitUntil(8_000) { compose.onAllNodesWithTag("archive-screen").fetchSemanticsNodes().isNotEmpty() }
         saveUiScreenshot("home")
+        compose.onNodeWithTag("archive-screen").performScrollToNode(hasText("Dodaj audycję z linku"))
+        compose.onNodeWithText("Dodaj audycję z linku").assertIsDisplayed()
         val notice = compose.activity.getString(R.string.unofficial_notice)
         compose.onNodeWithTag("archive-screen").performScrollToNode(hasText(notice))
         compose.onNodeWithText(notice).assertIsDisplayed()

@@ -27,7 +27,7 @@ import javax.net.SocketFactory
 /** All redirects/ranges pass the real archive interceptor and TLS validation; physical TCP is loopback only. */
 internal class LoopbackMp3 : Closeable {
     enum class Mode {
-        RANGE, NO_RANGE, IGNORES_NONZERO, WRONG_OFFSET, SHORT_SPAN, LENGTH_MISMATCH, DISCONNECT, GONE,
+        RANGE, NO_RANGE, UNKNOWN_DURATION, IGNORES_NONZERO, WRONG_OFFSET, SHORT_SPAN, LENGTH_MISMATCH, DISCONNECT, GONE,
         REDIRECT, TWO_REDIRECTS, THREE_REDIRECTS, REDIRECT_BODY, REDIRECT_CHUNKED, ESCAPE,
         CHANGED_LOCATION, CHANGED_TOTAL, CHANGED_ETAG, MISSING_ETAG, WEAK_ETAG,
     }
@@ -64,6 +64,10 @@ internal class LoopbackMp3 : Closeable {
                 if (range == 0L) firstResponseGate?.await(10, TimeUnit.SECONDS)
                 return when (mode) {
                     Mode.GONE -> MockResponse().setResponseCode(410)
+                    Mode.UNKNOWN_DURATION -> MockResponse().setHeader("Content-Type", "audio/mpeg")
+                        .setHeader("Accept-Ranges", "none")
+                        .setChunkedBody(Buffer().write(fixture), 768)
+                        .throttleBody(768, 140, TimeUnit.MILLISECONDS)
                     Mode.DISCONNECT -> MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST)
                     Mode.REDIRECT -> if (request.path == PATH) redirect(REDIRECT_PATH) else media(range, header != null)
                     Mode.TWO_REDIRECTS, Mode.THREE_REDIRECTS -> when (request.path) {

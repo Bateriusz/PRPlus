@@ -32,6 +32,15 @@ finish() {
                 else
                     rm -f -- "$root/failure.png.part"
                 fi
+                # This fixed-name synthetic diagnostic is written by the
+                # actual menu regression at the failing assertion, before teardown.
+                if timeout 10s "${adb[@]}" exec-out run-as pl.prplus.archive cat files/prplus-search-menu-diagnostic.png \
+                    > "$root/search-menu-diagnostic.png.part" 2>/dev/null &&
+                    python3 ci/android-report.py validate-ui-image "$root/search-menu-diagnostic.png.part" >/dev/null 2>&1; then
+                    mv "$root/search-menu-diagnostic.png.part" "$root/search-menu-diagnostic.png"
+                else
+                    rm -f -- "$root/search-menu-diagnostic.png.part"
+                fi
             else
                 echo "Device offline or unreachable; no logcat or screenshot could be retrieved." \
                     >> "$root/device.txt"
@@ -167,7 +176,9 @@ timeout --kill-after=20s 12m "${gradle[@]}" \
 phase=ui-evidence
 mkdir -p "$root/ui-screenshots"
 missing=0
-for image in home link-preview programme-complete player mini-player; do
+for image in home link-preview programme-complete player mini-player \
+    redesign-home-active redesign-catalogue redesign-catalogue-restored redesign-search-initial redesign-search-results \
+    redesign-programme redesign-favourites redesign-history redesign-full-player redesign-partial redesign-light; do
     output="$root/ui-screenshots/$image.png"
     if timeout 10s "${adb[@]}" exec-out run-as pl.prplus.archive cat "files/prplus-ui-$image.png" \
         > "$output.part" 2>> "$root/ui-screenshots/export.log" &&

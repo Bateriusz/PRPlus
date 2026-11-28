@@ -1,22 +1,39 @@
 package pl.prplus.archive.ui
 
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
+import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextReplacement
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.viewModelScope
+import androidx.test.platform.app.InstrumentationRegistry
+import android.os.Bundle
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -36,6 +53,10 @@ import pl.prplus.archive.catalog.PublicRadioArchive
 import pl.prplus.archive.catalog.SourceFailure
 import pl.prplus.archive.catalog.Station
 import pl.prplus.archive.ui.theme.PRPlusTheme
+import pl.prplus.archive.library.PersonalLibraries
+import pl.prplus.archive.library.PersonalLibrary
+import java.util.UUID
+import kotlin.math.abs
 import java.time.Instant
 import java.time.LocalDateTime
 
@@ -45,13 +66,19 @@ class ArchiveBrowserUiTest {
     private lateinit var fixture: Fixture
     private lateinit var model: ArchiveBrowserModel
 
-    private fun launch() {
+    private fun launch(library: PersonalLibrary? = null) {
         fixture = Fixture()
-        model = ArchiveBrowserModel(fixture)
+        model = ArchiveBrowserModel(fixture, library = library)
         ui.setContent { PRPlusTheme { ArchiveBrowserScreen(model) } }
+        awaitContent()
+    }
+
+    private fun awaitContent() = ui.waitUntil(8_000) {
+        ui.onAllNodesWithTag("archive-screen").fetchSemanticsNodes().isNotEmpty()
     }
 
     private fun clickText(text: String) {
+        awaitContent()
         ui.onNodeWithTag("archive-screen").performScrollToNode(hasText(text))
         ui.onNodeWithText(text).performClick()
     }
@@ -60,23 +87,26 @@ class ArchiveBrowserUiTest {
         // An episode row also carries the exact name of its programme.
         // Check the actual accessible collection title rather than either row.
         val heading = hasText(title) and SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading)
+        awaitContent()
         ui.onNodeWithTag("archive-screen").performScrollToNode(heading)
         ui.onNode(heading).assertIsDisplayed()
     }
 
     private fun show(text: String) {
+        awaitContent()
         ui.onNodeWithTag("archive-screen").performScrollToNode(hasText(text))
         ui.onNodeWithText(text).assertIsDisplayed()
     }
 
     private fun clickRow(id: String) {
         val tag = "row:$id"
+        awaitContent()
         ui.onNodeWithTag("archive-screen").performScrollToNode(hasTestTag(tag))
         ui.onNodeWithTag(tag).performClick()
     }
 
     private fun input(tag: String, text: String) {
-        ui.onNodeWithTag("archive-screen").performScrollToNode(hasTestTag(tag))
+        if (tag != "archive-query") ui.onNodeWithTag("archive-screen").performScrollToNode(hasTestTag(tag))
         val field = ui.onNodeWithTag(tag)
         field.performClick()
         field.performTextReplacement(text)
@@ -95,7 +125,7 @@ class ArchiveBrowserUiTest {
         show("Nocne granie")
         show("Brak publicznego linku MP3")
         ui.onNodeWithTag("playback-entry").assertDoesNotExist()
-        ui.onNodeWithText("Wstecz").performClick()
+        ui.onNodeWithTag("archive-back").performClick()
         clickRow("wiernik-old")
         show("Publiczny link MP3")
         ui.onNodeWithTag("playback-entry").assertIsNotEnabled()
@@ -104,25 +134,26 @@ class ArchiveBrowserUiTest {
     @Test
     fun globalSearchFindsPolishAliasesAndNestedResultsWithoutSelectingAnAntenna() {
         launch()
-        clickText("Szukaj w całym archiwum")
+        ui.onNodeWithTag("archive-search").performClick()
         input("archive-query", "ROCKA KLASYKA WG WIERNIKA")
         clickRow("wiernik")
         clickRow("wiernik-old")
         show("Wieczorne granie")
-        ui.onNodeWithText("Wstecz").performClick()
-        ui.onNodeWithText("Wstecz").performClick()
+        ui.onNodeWithTag("archive-back").performClick()
+        ui.onNodeWithTag("archive-back").performClick()
         ui.onNodeWithTag("archive-query").assertIsDisplayed()
-        show("ROCKA KLASYKA WG WIERNIKA")
+        ui.onNodeWithTag("archive-query").assertIsDisplayed()
+        ui.onNodeWithText("ROCKA KLASYKA WG WIERNIKA").assertIsDisplayed()
         input("archive-query", "strefa dread")
         clickRow("dread")
         clickRow("dread-episode")
         show("Strefa Dread w sobotę")
-        ui.onNodeWithText("Wstecz").performClick()
-        ui.onNodeWithText("Wstecz").performClick()
+        ui.onNodeWithTag("archive-back").performClick()
+        ui.onNodeWithTag("archive-back").performClick()
         input("archive-query", "Lucja Zak")
         clickRow("other")
         show("Zapiski z północy")
-        ui.onNodeWithText("Wstecz").performClick()
+        ui.onNodeWithTag("archive-back").performClick()
         input("archive-query", "2024-04-05")
         clickRow("wiernik-old")
         show("Wieczorne granie")
@@ -131,7 +162,7 @@ class ArchiveBrowserUiTest {
     @Test
     fun partialSearchOffersConfirmedUnlistedProgrammeImportAndMakesItGloballySearchable() {
         launch()
-        clickText("Szukaj w całym archiwum")
+        ui.onNodeWithTag("archive-search").performClick()
         input("archive-query", "zagubiona audycja")
         show("Brak wyników w zapisanym katalogu.")
         show("Brak wyniku nie oznacza, że audycja nie istnieje. Jeśli masz publiczny link, dodaj ją do katalogu.")
@@ -146,8 +177,8 @@ class ArchiveBrowserUiTest {
         showCollectionHeading("Zagubiona audycja")
         clickRow("unlisted-ep")
         show("Publiczny link MP3")
-        ui.onNodeWithText("Wstecz").performClick()
-        ui.onNodeWithText("Wstecz").performClick()
+        ui.onNodeWithTag("archive-back").performClick()
+        ui.onNodeWithTag("archive-back").performClick()
         clickRow("unlisted")
         showCollectionHeading("Zagubiona audycja")
         ui.runOnIdle { assertEquals(1, fixture.importCalls) }
@@ -169,6 +200,7 @@ class ArchiveBrowserUiTest {
         launch()
         clickText("Indeksuj publiczny katalog")
         show("Brak połączenia. Zapisane wyniki nadal są dostępne.")
+        awaitContent()
         ui.onNodeWithTag("archive-screen").performScrollToNode(hasTestTag("row:third"))
         ui.onNodeWithTag("row:third").assertIsDisplayed()
         clickText("Spróbuj ponownie")
@@ -177,11 +209,183 @@ class ArchiveBrowserUiTest {
         ui.runOnIdle { assertEquals(2, fixture.refreshCalls) }
     }
 
+    @Test
+    fun returningToATabRetainsItsDeepScrollAcrossDelayedCatalogueReads() {
+        launch()
+        ui.onNodeWithTag("archive-tab-catalogue").performClick()
+        clickRow("fourth")
+        awaitContent()
+        val list = ui.onNodeWithTag("archive-screen")
+        list.performScrollToIndex(20)
+        fun scrollPosition() = list.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].value()
+        val previous = scrollPosition()
+        assertTrue("Fixture must reach a deep item before navigation", previous > 12f)
+        ui.onNodeWithTag("archive-tab-home").performClick()
+        awaitContent()
+        val gate = CompletableDeferred<Unit>()
+        try {
+            ui.runOnIdle { fixture.fourthRowsGate = gate }
+            ui.onNodeWithTag("archive-tab-catalogue").performClick()
+            ui.onNodeWithTag("archive-loading-pane").assertIsDisplayed()
+            ui.onNodeWithTag("archive-screen").assertDoesNotExist()
+            gate.complete(Unit)
+            awaitContent()
+            assertTrue("Expected saved deep offset=$previous; actual=${scrollPosition()}", abs(previous - scrollPosition()) < .5f)
+        } finally { gate.complete(Unit) }
+    }
+
+    @Test
+    fun homePersonalUpdatesDoNotRequeryStatusOrResortTheArchive() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val name = "prp10-shelf-${UUID.randomUUID()}.db"
+        val store = PersonalLibraries.get(context, name)
+        try {
+            launch(store)
+            val before = ui.runOnIdle { fixture.statusCalls to fixture.globalEpisodeReads }
+            assertEquals(1 to 1, before)
+            runBlocking { store.toggleFavourite(fixture.knownProgramme) }
+            ui.waitUntil(8_000) { model.state.value.shelves.favourites.any { it.id == fixture.knownProgramme.id } }
+            assertEquals(before, ui.runOnIdle { fixture.statusCalls to fixture.globalEpisodeReads })
+        } finally {
+            ui.runOnIdle { model.viewModelScope.cancel() }
+            runBlocking { PersonalLibraries.takeForTest(name)?.close() }
+            context.deleteDatabase(name)
+        }
+    }
+
+    @Test
+    fun homeKeepsItsVisibleStableRowWhileRoomShelvesArriveAfterTabReturnAndSavedStateRestore() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val name = "prp10-anchor-${UUID.randomUUID()}.db"
+        val store = PersonalLibraries.get(context, name)
+        fixture = Fixture().apply { seedExtraStations() }
+        val gate = CompletableDeferred<Unit>()
+        var slowRead = false
+        model = ArchiveBrowserModel(fixture, library = store, beforeHomeLibraryRead = { if (slowRead) gate.await() })
+        val restored = StateRestorationTester(ui)
+        try {
+            runBlocking { store.toggleFavourite(fixture.knownProgramme) }
+            restored.setContent { PRPlusTheme { ArchiveBrowserScreen(model) } }
+            ui.waitUntil(8_000) { model.state.value.homeLibraryReady && model.state.value.shelves.favourites.isNotEmpty() }
+            val target = "row:additional-13"
+            ui.onNodeWithTag("archive-screen").performScrollToNode(hasTestTag(target))
+            val anchor = ui.onNodeWithTag(target).assertIsDisplayed()
+            val before = anchor.fetchSemanticsNode().boundsInRoot.top
+            ui.onNodeWithTag("archive-tab-catalogue").performClick()
+            ui.runOnIdle { slowRead = true }
+            ui.onNodeWithTag("archive-tab-home").performClick()
+            awaitContent()
+            assertTrue("Local catalogue remains available while Room is blocked", !model.state.value.homeLibraryReady)
+            anchor.assertIsDisplayed()
+            restored.emulateSavedInstanceStateRestore()
+            awaitContent()
+            anchor.assertIsDisplayed()
+            gate.complete(Unit)
+            ui.waitUntil(8_000) { model.state.value.homeLibraryReady && model.state.value.shelves.favourites.isNotEmpty() }
+            anchor.assertIsDisplayed()
+            val after = anchor.fetchSemanticsNode().boundsInRoot.top
+            assertTrue("Visible row should stay within one pixel: before=$before after=$after", abs(before - after) <= 1f)
+        } finally {
+            gate.complete(Unit)
+            ui.runOnIdle { model.viewModelScope.cancel() }
+            runBlocking { PersonalLibraries.takeForTest(name)?.close() }
+            context.deleteDatabase(name)
+        }
+    }
+
+    @Test
+    fun delayedOptionalShelfRestoresItsOwnAnchorWhenNoOneScrolls() = optionalShelfReturn(accessibleScroll = false)
+
+    @Test
+    fun accessibleScrollOwnsTheViewportInsteadOfALateHomeShelfRestore() = optionalShelfReturn(accessibleScroll = true)
+
+    private fun optionalShelfReturn(accessibleScroll: Boolean) {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val name = "prp10-optional-shelf-${UUID.randomUUID()}.db"
+        val store = PersonalLibraries.get(context, name)
+        fixture = Fixture().apply { seedExtraStations() }
+        val gate = CompletableDeferred<Unit>()
+        var slowRead = false
+        model = ArchiveBrowserModel(fixture, library = store, beforeHomeLibraryRead = { if (slowRead) gate.await() })
+        try {
+            runBlocking { store.toggleFavourite(fixture.knownProgramme) }
+            ui.setContent { PRPlusTheme { ArchiveBrowserScreen(model) } }
+            ui.waitUntil(8_000) { model.state.value.homeLibraryReady && model.state.value.shelves.favourites.isNotEmpty() }
+            val list = ui.onNodeWithTag("archive-screen")
+            val shelf = ui.onNodeWithTag("shelf:favourites")
+            val indexOf = list.fetchSemanticsNode().config[SemanticsProperties.IndexForKey]
+            val index = indexOf("home-favourites")
+            assertTrue("Synthetic favourites slot must exist", index >= 0)
+            list.performScrollToIndex(index)
+            val expected = shelf.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top
+            ui.onNodeWithTag("archive-tab-catalogue").performClick()
+            ui.runOnIdle { slowRead = true }
+            ui.onNodeWithTag("archive-tab-home").performClick()
+            awaitContent()
+            assertTrue(!model.state.value.homeLibraryReady)
+            shelf.assertDoesNotExist()
+
+            fun position() = list.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].value()
+            if (accessibleScroll) {
+                val beforeScroll = position()
+                list.performSemanticsAction(SemanticsActions.ScrollBy) { scroll ->
+                    assertTrue("Accessibility scroll command accepted", scroll(0f, 800f))
+                }
+                ui.waitUntil(8_000) { position() >= beforeScroll + 1f }
+            }
+            gate.complete(Unit)
+            ui.waitUntil(8_000) { model.state.value.homeLibraryReady && model.state.value.shelves.favourites.isNotEmpty() }
+            if (accessibleScroll) {
+                shelf.assertIsNotDisplayed()
+                assertTrue("The catalogue scroll must remain after a late shelf insert", position() > index + 1f)
+            } else {
+                shelf.assertIsDisplayed()
+                assertTrue("Uncontested optional anchor should restore to the same pixel",
+                    abs(expected - shelf.fetchSemanticsNode().boundsInRoot.top) <= 1f)
+            }
+        } finally {
+            gate.complete(Unit)
+            ui.runOnIdle { model.viewModelScope.cancel() }
+            runBlocking { PersonalLibraries.takeForTest(name)?.close() }
+            context.deleteDatabase(name)
+        }
+    }
+
+    @Test
+    fun pageOffsetsStayBoundedAcrossManyPoppedProgrammesAndKeepRecentPages() = runBlocking {
+        withContext(Dispatchers.Main) {
+            val saved = SavedStateHandle()
+            val source = Fixture()
+            val browser = ArchiveBrowserModel(source, saved = saved)
+            val programmes = (0 until 84).map { n ->
+                ArchiveRow(Programme(ArchiveId(source.namespace, "paging-$n"), source.knownProgramme.station, "Programme $n"))
+            }
+            try {
+                for (row in programmes) {
+                    browser.open(row)
+                    browser.state.first { it.contentReady && it.route.id == row.key.id.sourceKey }
+                    browser.loadMore()
+                    browser.state.first { it.contentReady && it.offset == 24 }
+                    browser.back()
+                }
+                val ledger = requireNotNull(saved.get<Bundle>(ArchivePageOffsets.STORAGE_KEY))
+                assertEquals(ArchivePageOffsets.LIMIT, ledger.getStringArrayList(ArchivePageOffsets.ORDER)?.size)
+                assertTrue(saved.keys().none { it.startsWith("offset:") })
+                browser.open(programmes.first())
+                assertEquals(0, browser.state.first { it.contentReady }.offset)
+                browser.back()
+                browser.open(programmes.last())
+                assertEquals(24, browser.state.first { it.contentReady }.offset)
+            } finally { browser.viewModelScope.cancel() }
+        }
+    }
+
     private class Fixture : ArchiveBrowserData {
         override val namespace = PublicRadioArchive.NAMESPACE
         private val source = PublicRadioArchive()
         private val third = Station(id("third"), "Trójka")
         private val fourth = Station(id("fourth"), "Czwórka")
+        val knownProgramme get() = programme
         private val programme = Programme(id("wiernik"), third.id, "Rocka klasyka według Wiernika")
         private val dread = Programme(id("dread"), third.id, "Strefa Dread")
         private val other = Programme(id("other"), fourth.id, "Zapiski z północy", listOf("Łucja Żak"))
@@ -199,28 +403,46 @@ class ArchiveBrowserUiTest {
         var refreshCalls = 0
             private set
         private var failure: SourceFailure? = null
+        var fourthRowsGate: CompletableDeferred<Unit>? = null
+        var statusCalls = 0
+        var globalEpisodeReads = 0
 
-        override suspend fun status(): IndexStatus = IndexStatus(
+        override suspend fun status(): IndexStatus {
+            statusCalls++
+            return IndexStatus(
             namespace, IndexCoverage.PARTIAL,
             ArchiveCounts(
                 indexed.count { it is Station }.toLong(),
                 indexed.count { it is Programme }.toLong(),
                 indexed.count { it is Episode }.toLong(),
             ),
-            2, null, null, null, failure, null, lastObservedAt = Instant.parse("2026-01-02T02:10:00Z"),
-        )
+                2, null, null, null, failure, null, lastObservedAt = Instant.parse("2026-01-02T02:10:00Z"),
+            )
+        }
 
-        override suspend fun rows(kind: EntryKind, parent: EntryKey?, limit: Int, offset: Int): List<ArchiveRow> =
-            indexed.filter {
+        fun seedExtraStations() {
+            indexed += (1..23).map { n -> Station(id("additional-%02d".format(n)), "Antena testowa %02d".format(n)) }
+        }
+
+        override suspend fun rows(kind: EntryKind, parent: EntryKey?, limit: Int, offset: Int): List<ArchiveRow> {
+            if (kind == EntryKind.EPISODE && parent?.id?.sourceKey?.startsWith("paging-") == true) {
+                return (offset until minOf(offset + limit, 30)).map {
+                    ArchiveRow(Episode(id("${parent.id.sourceKey}-$it"), parent.id, "Episode $it"))
+                }
+            }
+            if (kind == EntryKind.EPISODE && parent == null) globalEpisodeReads++
+            if (kind == EntryKind.PROGRAMME && parent?.id == fourth.id) fourthRowsGate?.await()
+            return indexed.filter {
                 it.key.kind == kind && when (it) {
-                    is Programme -> it.station == parent?.id
-                    is Episode -> it.programme == parent?.id
+                    is Programme -> parent == null || it.station == parent.id
+                    is Episode -> parent == null || it.programme == parent.id
                     else -> true
                 }
             }.let { rows ->
                 if (kind == EntryKind.EPISODE) rows.sortedByDescending { (it as Episode).broadcastTime?.local }
                 else rows.sortedBy { it.title }
             }.drop(offset).take(limit).map(::decorate)
+        }
 
         override suspend fun row(key: EntryKey): ArchiveRow? = indexed.firstOrNull { it.key == key }?.let(::decorate)
 

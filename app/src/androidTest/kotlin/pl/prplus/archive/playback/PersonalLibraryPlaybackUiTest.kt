@@ -1,12 +1,11 @@
 package pl.prplus.archive.playback
 
-import android.content.ComponentName
-import android.content.Intent
 import android.util.Log
 import androidx.annotation.OptIn
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isEnabled
@@ -15,11 +14,11 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaController
-import androidx.media3.session.SessionToken
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -60,6 +59,7 @@ class PersonalLibraryPlaybackUiTest {
     @get:Rule val compose = createEmptyComposeRule()
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val context = instrumentation.targetContext
+    private val playbackFixture = PlaybackFixtureOwner(context)
     private val station = Station(id("trojka-fixture"), "Testowa Trójka")
     private val programme = Programme(id("strefa-dread-fixture"), station.id, "Testowa Strefa Dread")
     private val media = ArchiveMedia.Reference("mp3:${LoopbackMp3.ID}")
@@ -72,9 +72,9 @@ class PersonalLibraryPlaybackUiTest {
         lateinit var savedSecond: ListeningHistory
         val firstServiceDestroyed = CountDownLatch(1)
         val firstProbe = RawPlayerProbe()
-        LocalPlaybackFixture.configuration = LocalPlaybackFixture.Configuration(
+        playbackFixture.install(LocalPlaybackFixture.Configuration(
             server.source, db, firstServiceDestroyed::countDown, observePlayer = firstProbe::attach,
-        )
+        ))
         val library = PersonalLibraries.get(context, libraryName)
         ActivityScenario.launch(MainActivity::class.java).use {
             openProgramme()
@@ -121,7 +121,7 @@ class PersonalLibraryPlaybackUiTest {
                     "switch=$beforeSwitch savedFirst=${savedFirst.positionMs}; " +
                         "pause=$rawPause controller=$controllerEstimate savedSecond=${savedSecond.positionMs}",
                 )
-                compose.onNodeWithText(context.getString(R.string.player_stop)).performClick()
+                compose.onNodeWithText(context.getString(R.string.player_stop)).performScrollTo().performClick()
             }
         }
         assertTrue(firstServiceDestroyed.await(8, TimeUnit.SECONDS))
@@ -134,9 +134,9 @@ class PersonalLibraryPlaybackUiTest {
 
         val secondServiceDestroyed = CountDownLatch(1)
         val restartedProbe = RawPlayerProbe()
-        LocalPlaybackFixture.configuration = LocalPlaybackFixture.Configuration(
+        playbackFixture.install(LocalPlaybackFixture.Configuration(
             server.source, db, secondServiceDestroyed::countDown, observePlayer = restartedProbe::attach,
-        )
+        ))
         ActivityScenario.launch(MainActivity::class.java).use {
             val reopened = PersonalLibraries.get(context, libraryName)
             assertEquals(savedFirst, runBlocking { reopened.history(first.id) })
@@ -273,7 +273,7 @@ class PersonalLibraryPlaybackUiTest {
                 assertFalse(onMain { control.isCurrentMediaItemSeekable })
                 assertTrue(onMain { control.currentPosition < 4_000 })
                 assertEquals(listOf(0L), server.requests.map { it.second })
-                compose.onNodeWithText(context.getString(R.string.player_stop)).performClick()
+                compose.onNodeWithText(context.getString(R.string.player_stop)).performScrollTo().performClick()
             }
         }
     }
@@ -308,7 +308,7 @@ class PersonalLibraryPlaybackUiTest {
                     eventually { onMain { !control.isPlaying } }
                     assertNull(runBlocking { library.history(first.id) })
                     compose.waitUntil(5_000) {
-                        compose.onAllNodes(hasTestTag("archive-mini-toggle") and hasText(context.getString(R.string.archive_play)))
+                        compose.onAllNodes(hasTestTag("archive-mini-toggle") and hasContentDescription(context.getString(R.string.archive_play)))
                             .fetchSemanticsNodes().isNotEmpty()
                     }
                     compose.onNodeWithTag("archive-mini-toggle").performClick()
@@ -326,14 +326,14 @@ class PersonalLibraryPlaybackUiTest {
     @Test fun playAcceptedBeforeCatalogueLookupCannotOutliveHistoryErasure() = fixture { server, db ->
         val enteredCatalogue = CountDownLatch(1)
         val releaseCatalogue = CompletableDeferred<Unit>()
-        LocalPlaybackFixture.configuration = LocalPlaybackFixture.Configuration(
+        playbackFixture.install(LocalPlaybackFixture.Configuration(
             server.source, db,
             beforeCatalogueLookup = { key ->
                 assertEquals(first.id, key)
                 enteredCatalogue.countDown()
                 releaseCatalogue.await()
             },
-        )
+        ))
         val library = PersonalLibraries.get(context, libraryNameForTest(db))
         val previous = library.startListening(first.id, first.title)
         library.record(previous, ListeningProgress(7_000, 14_000, false))
@@ -419,17 +419,11 @@ class PersonalLibraryPlaybackUiTest {
         val db = "prp7-archive-${UUID.randomUUID()}.db"
         LoopbackMp3().use { server ->
             seed(db)
-            LocalPlaybackFixture.configuration = LocalPlaybackFixture.Configuration(server.source, db)
+            playbackFixture.install(LocalPlaybackFixture.Configuration(server.source, db))
             try {
                 block(server, db)
             } finally {
-                onMain { context.stopService(Intent(context, ArchivePlaybackService::class.java)) }
-                instrumentation.waitForIdleSync()
-                LocalPlaybackFixture.configuration = null
-                val libraryName = libraryNameForTest(db)
-                closePersonal(libraryName)
-                context.deleteDatabase(libraryName)
-                context.deleteDatabase(db)
+                playbackFixture.closeAndDelete(db)
             }
         }
     }
@@ -438,11 +432,7 @@ class PersonalLibraryPlaybackUiTest {
         runBlocking { PersonalLibraries.takeForTest(name)?.close() }
     }
 
-    private fun controller(block: (MediaController) -> Unit) {
-        val token = SessionToken(context, ComponentName(context, ArchivePlaybackService::class.java))
-        val control = onMain { MediaController.Builder(context, token).buildAsync() }.get(8, TimeUnit.SECONDS)
-        try { block(control) } finally { onMain { control.release() } }
-    }
+    private fun controller(block: (MediaController) -> Unit) = withPlaybackFixtureController(context, block)
 
     private fun seed(db: String) {
         assertEquals(PublicRadioArchive.resolveMp3(first), PublicRadioArchive.resolveMp3(second))
@@ -457,7 +447,7 @@ class PersonalLibraryPlaybackUiTest {
     }
 
     private fun openProgramme() { clickRow(station.id.sourceKey); clickRow(programme.id.sourceKey) }
-    private fun back() = compose.onNodeWithText(context.getString(R.string.archive_back)).performClick()
+    private fun back() = compose.onNodeWithTag("archive-back").performClick()
     private fun id(value: String) = ArchiveId(PublicRadioArchive.NAMESPACE, value)
     private fun personalTag(id: ArchiveId) = "personal:${id.namespace.value}:${id.sourceKey}"
     private fun personalCard(id: ArchiveId) {
@@ -471,6 +461,15 @@ class PersonalLibraryPlaybackUiTest {
     }
 
     private fun click(label: String) {
+        val tab = when (label) {
+            context.getString(R.string.library_favourites) -> "favourites"
+            context.getString(R.string.library_history) -> "history"
+            else -> null
+        }
+        if (tab != null) {
+            compose.onNodeWithTag("archive-tab-$tab").performClick()
+            return
+        }
         scrollTo(hasText(label))
         compose.onNodeWithText(label).performClick()
     }
