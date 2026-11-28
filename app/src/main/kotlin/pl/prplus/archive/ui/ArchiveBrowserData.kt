@@ -11,6 +11,7 @@ import pl.prplus.archive.catalog.IndexStatus
 import pl.prplus.archive.catalog.Programme
 import pl.prplus.archive.catalog.PublicCatalogueLink
 import pl.prplus.archive.catalog.PublicRadioArchive
+import pl.prplus.archive.playback.openAppArchive
 import java.io.Closeable
 
 internal data class ArchiveRow(
@@ -52,7 +53,7 @@ internal class LocalArchiveBrowserData(
     private val repository: ArchiveRepository,
     private val public: PublicRadioArchive,
 ) : ArchiveBrowserData {
-    constructor(context: Context) : this(ArchiveRepository(context), PublicRadioArchive())
+    constructor(context: Context) : this(openAppArchive(context), PublicRadioArchive())
     override val namespace = PublicRadioArchive.NAMESPACE
 
     override suspend fun status(): IndexStatus = repository.status(namespace)
