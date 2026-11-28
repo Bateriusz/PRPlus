@@ -1,0 +1,24 @@
+# Implementation roadmap
+
+GitHub Issues are the source of truth for task details and acceptance criteria. IDs PRP-1 through PRP-9 are stable task names; link to actual GitHub issue numbers below. All tasks were opened during initialization. Check their live status before selecting work.
+
+| Order | Task | Priority | Dependencies | Outcome |
+| --- | --- | --- | --- | --- |
+| 1 | [PRP-1 / #1 — Archive infrastructure research](https://github.com/Bateriusz/PRPlus/issues/1) | P0 | None | Evidence, source contract, rights constraints, go/no-go |
+| 2 | [PRP-2 / #2 — Android Studio scaffold](https://github.com/Bateriusz/PRPlus/issues/2) | P0 | #1 | Importable native project, pinned tools, smoke tests |
+| 3 | [PRP-3 / #3 — GitHub Actions and diagnostics](https://github.com/Bateriusz/PRPlus/issues/3) | P0 | #2 | Real build, unit/lint and emulator checks, artifacts |
+| 4 | [PRP-4 / #4 — Archive catalog/data](https://github.com/Bateriusz/PRPlus/issues/4) | P1 | #1, #2, #3 | Authorized source adapter, normalized catalog, cache |
+| 5 | [PRP-5 / #5 — Archive browsing/search UI](https://github.com/Bateriusz/PRPlus/issues/5) | P1 | #4 | Accessible Polish screens and navigation |
+| 6 | [PRP-6 / #6 — Audio playback](https://github.com/Bateriusz/PRPlus/issues/6) | P1 | #4, #5 | Streaming, seeking, background, media controls |
+| 7 | [PRP-7 / #7 — Favourites/history/resume](https://github.com/Bateriusz/PRPlus/issues/7) | P1 | #5, #6 | Local library and playback persistence |
+| 8 | [PRP-8 / #8 — MVP validation and APK release](https://github.com/Bateriusz/PRPlus/issues/8) | P1 | #1–#7 | Acceptance evidence, rights review, authorized APK |
+| 9 | [PRP-9 / #9 — Upstream monitoring](https://github.com/Bateriusz/PRPlus/issues/9) | P2 | #1, #3, #4 | Independent restrained source probes |
+
+## Gates
+
+- **Feasibility:** PRP-1 is next. Archive coverage, permission, actual endpoints and direct/backend decision are unresolved. Neutral scaffolding may proceed independently only with explicit coordination; production integration is gated on authorized access.
+- **Development foundation:** PRP-2 then PRP-3. CI needs a real Android project to compile; demonstrate a green run and failure diagnostics before feature work. Branch protection must be configured or owner action documented.
+- **Feature development:** PRP-4 through PRP-7. Keep each feature in a reviewed PR with deterministic tests.
+- **Release:** PRP-8. Require successful CI, actual device acceptance, rights and privacy review and explicit approval for public distribution. PRP-9 is independent from the MVP release gate and required PR checks.
+
+No dates are promised. Update this plan when research changes scope or dependencies. The technical documentation defaults to English; product UI defaults to Polish.
