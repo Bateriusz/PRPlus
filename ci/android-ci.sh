@@ -32,6 +32,15 @@ finish() {
                 else
                     rm -f -- "$root/failure.png.part"
                 fi
+                # This fixed-name synthetic diagnostic is written by the
+                # actual menu regression at the failing assertion, before teardown.
+                if timeout 10s "${adb[@]}" exec-out run-as pl.prplus.archive cat files/prplus-search-menu-diagnostic.png \
+                    > "$root/search-menu-diagnostic.png.part" 2>/dev/null &&
+                    python3 ci/android-report.py validate-ui-image "$root/search-menu-diagnostic.png.part" >/dev/null 2>&1; then
+                    mv "$root/search-menu-diagnostic.png.part" "$root/search-menu-diagnostic.png"
+                else
+                    rm -f -- "$root/search-menu-diagnostic.png.part"
+                fi
             else
                 echo "Device offline or unreachable; no logcat or screenshot could be retrieved." \
                     >> "$root/device.txt"

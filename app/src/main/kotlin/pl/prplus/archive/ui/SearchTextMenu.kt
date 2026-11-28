@@ -1,34 +1,48 @@
 package pl.prplus.archive.ui
 
-import androidx.compose.foundation.text.contextmenu.provider.TextContextMenuDataProvider
-import androidx.compose.foundation.text.contextmenu.provider.TextContextMenuProvider
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.job
+import android.view.ActionMode
+import androidx.compose.runtime.staticCompositionLocalOf
 
-/** Owns the platform menu only while the search field owns focus. */
+internal val LocalSearchTextMenu = staticCompositionLocalOf<SearchTextMenu?> { null }
+
+/** Owns only the floating action mode created while this Activity's search editor is attached. */
 internal class SearchTextMenu {
+    private var attached = false
     private var focused = false
-    private var active: Job? = null
+    private var active: ActionMode? = null
+
+    fun attach() { attached = true }
+
+    fun detach() {
+        attached = false
+        focusChanged(false)
+    }
 
     fun focusChanged(value: Boolean) {
         focused = value
-        if (!value) active?.cancel()
+        if (!value) dismiss()
     }
 
-    fun scoped(delegate: TextContextMenuProvider): TextContextMenuProvider = object : TextContextMenuProvider {
-        override suspend fun showTextContextMenu(dataProvider: TextContextMenuDataProvider) = coroutineScope {
-            // A queued selection request may arrive after IME submission or navigation.
-            if (!focused) return@coroutineScope
-            val session = coroutineContext.job
-            active?.cancel()
-            active = session
-            try {
-                // The public provider contract closes the actual menu on cancellation.
-                delegate.showTextContextMenu(dataProvider)
-            } finally {
-                if (active === session) active = null
-            }
+    fun modeStarted(mode: ActionMode) {
+        if (!attached || mode.type != ActionMode.TYPE_FLOATING) return
+        if (!focused) {
+            // A platform request may have been posted just before submission.
+            mode.finish()
+            return
         }
+        if (active === mode) return
+        val previous = active
+        active = mode
+        previous?.finish()
+    }
+
+    fun modeFinished(mode: ActionMode) {
+        if (active === mode) active = null
+    }
+
+    private fun dismiss() {
+        val mode = active
+        active = null
+        mode?.finish()
     }
 }

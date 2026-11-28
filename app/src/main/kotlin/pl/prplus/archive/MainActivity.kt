@@ -4,9 +4,11 @@ import android.content.Intent
 import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
+import android.view.ActionMode
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -24,6 +26,8 @@ import pl.prplus.archive.playback.openAppLibrary
 import pl.prplus.archive.ui.ArchiveBrowserModel
 import pl.prplus.archive.ui.ArchiveBrowserScreen
 import pl.prplus.archive.ui.LocalArchiveBrowserData
+import pl.prplus.archive.ui.LocalSearchTextMenu
+import pl.prplus.archive.ui.SearchTextMenu
 import pl.prplus.archive.ui.theme.AppearanceSettings
 import pl.prplus.archive.ui.theme.PRPlusTheme
 import pl.prplus.archive.ui.theme.legacyNavigationBackground
@@ -41,6 +45,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private val playback by lazy { ArchivePlayerController(applicationContext) }
+    private val searchTextMenu = SearchTextMenu()
     private var playerPanel by mutableStateOf(PlayerPanelRequest())
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -60,12 +65,24 @@ class MainActivity : ComponentActivity() {
             val dark = appearance.dark()
             SideEffect { updateSystemBars(dark) }
             PRPlusTheme(dark) {
-                ArchiveBrowserScreen(browser, playback, playerPanel, appearance) { choice ->
-                    preferences.set(choice)
-                    appearance = choice
+                CompositionLocalProvider(LocalSearchTextMenu provides searchTextMenu) {
+                    ArchiveBrowserScreen(browser, playback, playerPanel, appearance) { choice ->
+                        preferences.set(choice)
+                        appearance = choice
+                    }
                 }
             }
         }
+    }
+
+    override fun onActionModeStarted(mode: ActionMode) {
+        super.onActionModeStarted(mode)
+        searchTextMenu.modeStarted(mode)
+    }
+
+    override fun onActionModeFinished(mode: ActionMode) {
+        searchTextMenu.modeFinished(mode)
+        super.onActionModeFinished(mode)
     }
 
     @Suppress("DEPRECATION")

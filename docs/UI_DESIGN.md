@@ -78,6 +78,10 @@ screenshots for home with an active selection, catalogue, its restored swiped vi
 search results, programme, favourites, history, full player, partial catalogue,
 and light Home. Real text-entry, long-press and dismissal checks prevent
 the platform edit toolbar from leaking into the results or later captures.
+The Android test observes the same native floating action-mode identity from
+start to finish, actual search focus and keyboard state, and a fresh
+accessibility window tree. An assertion failure includes this evidence and a
+point-of-failure synthetic screenshot, separate from the 16 required images.
 The device tests cover actual screen swipes, system Back,
 tap targets and navigation/IME bounds, including the pinned emulator's navigation
 modes and larger font. Check artifact provenance for the exact tested SHA,

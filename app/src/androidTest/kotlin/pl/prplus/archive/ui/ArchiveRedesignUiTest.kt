@@ -2,13 +2,17 @@ package pl.prplus.archive.ui
 
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.content.ComponentName
+import android.content.Context
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
+import android.graphics.Bitmap
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
+import android.view.ActionMode
 import android.view.InputDevice
 import android.view.MotionEvent
+import android.view.Window
 import androidx.annotation.OptIn
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -85,6 +89,7 @@ import pl.prplus.archive.ui.theme.AppearanceSettings
 import pl.prplus.archive.ui.theme.legacyNavigationBackground
 import java.time.LocalDateTime
 import java.util.UUID
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.math.abs
@@ -127,6 +132,7 @@ class ArchiveRedesignUiTest {
                 assertCatalogueViewport(before, leftBefore)
                 ui.onNodeWithTag("station-chip:trzecia").performClick()
                 ui.onNodeWithTag("station-chip:trzecia").assertIsSelected()
+                val editor = NativeEditorProbe(activity)
                 tapChecked(activity, "archive-search")
                 ui.onNodeWithTag("archive-query").assertIsDisplayed()
                 ui.onNodeWithTag("archive-tabs").assertDoesNotExist()
@@ -136,22 +142,22 @@ class ArchiveRedesignUiTest {
                 ui.onNodeWithTag("row:wiernik").assertIsDisplayed()
                 search("rocka klasyka wedlug wiernika")
                 scrollTag("row:wiernik")
-                openNativeCopyMenu()
+                val imeMode = openNativeCopyMenu(editor, "before IME Search", requireIme = true)
                 ui.onNodeWithTag("archive-query").performImeAction()
-                awaitNoEditingMenu()
+                awaitEditorClosed(editor, "after IME Search", imeMode, queryRemains = true)
                 ui.onNodeWithTag("row:wiernik").assertIsDisplayed()
                 saveUiScreenshot("redesign-search-results")
                 search("strefa dread")
                 scrollTag("row:dread")
                 search("Zapiski z północy")
                 scrollTag("row:beyond")
-                openNativeCopyMenu()
+                val backMode = openNativeCopyMenu(editor, "before toolbar Back")
                 tapChecked(activity, "archive-back")
-                awaitNoEditingMenu()
+                awaitEditorClosed(editor, "after toolbar Back", backMode)
                 ui.onNodeWithTag("archive-query").assertDoesNotExist()
                 tapChecked(activity, "archive-tab-home")
                 show("Katalog częściowy. Nie wszystkie audycje są ujęte w zapisanym katalogu.")
-                awaitNoEditingMenu()
+                awaitEditorClosed(editor, "partial Home capture", backMode)
                 saveUiScreenshot("redesign-partial")
 
                 tapChecked(activity, "archive-settings")
@@ -170,7 +176,7 @@ class ArchiveRedesignUiTest {
                 ui.onNodeWithTag("archive-screen").performScrollToIndex(0)
                 ui.onNodeWithText(context.getString(R.string.archive_home_intro)).assertIsDisplayed()
                 assertChrome(activity, false)
-                awaitNoEditingMenu()
+                awaitEditorClosed(editor, "Light Home capture", backMode)
                 saveUiScreenshot("redesign-light")
                 tapChecked(activity, "archive-settings")
                 ui.onNodeWithTag("appearance-system").performClick().assertIsSelected()
@@ -406,36 +412,115 @@ class ArchiveRedesignUiTest {
         field.performImeAction()
     }
 
-    private fun openNativeCopyMenu() {
-        val field = ui.onNodeWithTag("archive-query")
-        field.performTouchInput { click() }
-        field.assertIsFocused().performTouchInput {
-            longClick(Offset(center.x * .45f, center.y))
+    private class NativeEditorProbe(val activity: ActivityScenario<MainActivity>) {
+        val started = CopyOnWriteArrayList<Int>()
+        val finished = CopyOnWriteArrayList<Int>()
+
+        init {
+            activity.onActivity { current ->
+                val original = checkNotNull(current.window.callback)
+                // Instrumentation observes only. Forward both callbacks unchanged;
+                // the real Activity owns dismissal and platform interactions.
+                current.window.callback = object : Window.Callback by original {
+                    override fun onActionModeStarted(mode: ActionMode) {
+                        if (mode.type == ActionMode.TYPE_FLOATING) started += System.identityHashCode(mode)
+                        original.onActionModeStarted(mode)
+                    }
+
+                    override fun onActionModeFinished(mode: ActionMode) {
+                        if (mode.type == ActionMode.TYPE_FLOATING) finished += System.identityHashCode(mode)
+                        original.onActionModeFinished(mode)
+                    }
+                }
+            }
         }
-        eventually { editingMenuVisible() }
     }
 
-    private fun awaitNoEditingMenu() {
-        // Android draws the native popup outside Compose's clock. Wait for
-        // its disappearance to settle before taking an unmodified screen image.
-        var absentSince: Long? = null
-        eventually {
-            val now = SystemClock.uptimeMillis()
-            if (editingMenuVisible()) absentSince = null
-            else if (absentSince == null) absentSince = now
-            absentSince?.let { now - it >= 220 } == true
+    private fun openNativeCopyMenu(editor: NativeEditorProbe, phase: String, requireIme: Boolean = false): Int {
+        val previous = editor.started.size
+        var snapshot: EditorSnapshot? = null
+        var activeMode: Int? = null
+        try {
+            val field = ui.onNodeWithTag("archive-query")
+            field.performTouchInput { click() }
+            field.assertIsFocused().performTouchInput {
+                longClick(Offset(center.x * .45f, center.y))
+            }
+            eventually {
+                val current = editorSnapshot(editor)
+                snapshot = current
+                activeMode = current.started.drop(previous).lastOrNull { it !in current.finished }
+                activeMode != null && current.queryFocused == true && (!requireIme || current.imeVisible) &&
+                    current.menus.any { it.labels.size >= 2 }
+            }
+        } catch (error: AssertionError) {
+            throw editorFailure(phase, activeMode, snapshot ?: runCatching { editorSnapshot(editor) }.getOrNull(), error)
+        }
+        return checkNotNull(activeMode)
+    }
+
+    private fun awaitEditorClosed(editor: NativeEditorProbe, phase: String, mode: Int, queryRemains: Boolean = false) {
+        var closedSince: Long? = null
+        var snapshot: EditorSnapshot? = null
+        try {
+            eventually {
+                val now = SystemClock.uptimeMillis()
+                val current = editorSnapshot(editor)
+                snapshot = current
+                val focusEnded = if (queryRemains) current.queryFocused == false else current.queryFocused == null
+                val closed = mode in current.finished && focusEnded && !current.imeVisible &&
+                    current.menus.none { it.labels.size >= 2 }
+                if (!closed) closedSince = null
+                else if (closedSince == null) closedSince = now
+                closedSince?.let { now - it >= 220 } == true
+            }
+        } catch (error: AssertionError) {
+            throw editorFailure(phase, mode, snapshot, error)
         }
     }
 
-    private fun editingMenuVisible(): Boolean {
+    private data class EditingWindow(val id: Int, val packageName: String?, val labels: List<String>)
+    private data class EditorSnapshot(
+        val queryFocused: Boolean?,
+        val imeVisible: Boolean,
+        val started: List<Int>,
+        val finished: List<Int>,
+        val menus: List<EditingWindow>,
+    )
+
+    private fun editorSnapshot(editor: NativeEditorProbe): EditorSnapshot {
         val automation = instrumentation.uiAutomation
+        if (Build.VERSION.SDK_INT >= 34) automation.clearCache()
         val names = listOf(android.R.string.cut, android.R.string.copy, android.R.string.selectAll).map(context::getString)
-        val roots = automation.windows.mapNotNull { it.root } + listOfNotNull(automation.rootInActiveWindow)
-        return roots.any { root ->
-            names.count { name ->
-                root.findAccessibilityNodeInfosByText(name).any { it.isVisibleToUser && it.text?.toString() == name }
-            } >= 2
+        val roots = (automation.windows.mapNotNull { it.root } + listOfNotNull(automation.rootInActiveWindow))
+            .distinctBy { it.windowId }
+        val menus = roots.mapNotNull { root ->
+            val labels = names.filter { name ->
+                root.findAccessibilityNodeInfosByText(name).any {
+                    it.isVisibleToUser && (it.text?.toString() == name || it.contentDescription?.toString() == name)
+                }
+            }
+            if (labels.isEmpty()) null else EditingWindow(root.windowId, root.packageName?.toString(), labels)
         }
+        val focus = ui.onAllNodesWithTag("archive-query").fetchSemanticsNodes().singleOrNull()
+            ?.config?.getOrNull(SemanticsProperties.Focused)
+        var ime = false
+        editor.activity.onActivity { current ->
+            ime = ViewCompat.getRootWindowInsets(current.window.decorView)?.isVisible(WindowInsetsCompat.Type.ime()) == true
+        }
+        return EditorSnapshot(focus, ime, editor.started.toList(), editor.finished.toList(), menus)
+    }
+
+    private fun editorFailure(phase: String, mode: Int?, snapshot: EditorSnapshot?, cause: AssertionError): AssertionError {
+        runCatching {
+            val bitmap = checkNotNull(instrumentation.uiAutomation.takeScreenshot())
+            try {
+                context.openFileOutput("prplus-search-menu-diagnostic.png", Context.MODE_PRIVATE).use {
+                    check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it))
+                }
+            } finally { bitmap.recycle() }
+        }.onFailure(cause::addSuppressed)
+        return AssertionError("$phase: expected native action-mode identity=$mode; editor=$snapshot", cause)
     }
 
     private fun withMenuProbe(block: () -> Unit) {
