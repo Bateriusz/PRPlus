@@ -126,3 +126,12 @@ file server response is not permission to use third-party content.
   CI uses authored metadata and a local MockWebServer; no upstream material
   is committed or needed by CI. API 26+ SQLite search retains the separate
   [authoritative fixture contract](ARCHIVE_OFFLINE.md).
+
+
+## Programme artwork
+
+[PRP-11](ARTWORK.md) records optional findings from the already fetched
+canonical programme page in a v5 catalogue sidecar. Candidate discovery
+neither grants display rights nor performs image or audio requests. The
+explicit existing-index artwork refresh uses an independent checkpoint,
+not a catalogue reset or a replay of episode pagination.

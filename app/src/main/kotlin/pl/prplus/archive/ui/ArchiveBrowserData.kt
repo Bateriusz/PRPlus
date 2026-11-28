@@ -2,6 +2,7 @@ package pl.prplus.archive.ui
 
 import android.content.Context
 import pl.prplus.archive.catalog.ArchiveEntry
+import pl.prplus.archive.catalog.ArchiveId
 import pl.prplus.archive.catalog.ArchiveNamespace
 import pl.prplus.archive.catalog.ArchiveRepository
 import pl.prplus.archive.catalog.EntryKey
@@ -21,6 +22,11 @@ internal data class ArchiveRow(
     val hasMp3: Boolean = false,
 ) {
     val key get() = entry.key
+    val artworkProgramme: ArchiveId? get() = when (val value = entry) {
+        is Programme -> value.id
+        is Episode -> value.programme
+        else -> null
+    }
 }
 
 internal data class ArchiveLinkPreview(

@@ -77,7 +77,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.onVisibilityChanged
 import pl.prplus.archive.R
+import pl.prplus.archive.artwork.LocalArchiveArtwork
+import pl.prplus.archive.artwork.PublisherArtwork
+import pl.prplus.archive.catalog.ArchiveId
 import pl.prplus.archive.catalog.Episode
 import pl.prplus.archive.ui.theme.Appearance
 import pl.prplus.archive.ui.theme.SignalRed
@@ -262,13 +270,23 @@ private val coverPalettes = listOf(
     Color(0xFF343A24) to Color(0xFF646D3A),
 )
 
-/** Original on-device artwork. It does not resolve or inspect provenance as a URL. */
+/** A stable-sized original fallback underneath optional programme-specific raster artwork. */
 @Composable
-internal fun ArchiveArtwork(title: String, modifier: Modifier = Modifier, showMonogram: Boolean = true) {
+internal fun ArchiveArtwork(
+    title: String, modifier: Modifier = Modifier, showMonogram: Boolean = true,
+    programme: ArchiveId? = null, fit: Boolean = false, showCredit: Boolean = false,
+) {
+    val remoteSupported = programme != null && LocalArchiveArtwork.current?.sourceAvailable == true
+    var pixels by remember { mutableIntStateOf(0) }
+    var visible by remember { androidx.compose.runtime.mutableStateOf(false) }
+    val visibility = if (!remoteSupported) Modifier else Modifier
+        .onSizeChanged { pixels = maxOf(it.width, it.height) }
+        .onVisibilityChanged(minDurationMs = 90, minFractionVisible = .20f) { visible = it }
     val (dark, colour) = coverPalettes[(title.hashCode() and Int.MAX_VALUE) % coverPalettes.size]
     val initial = title.firstOrNull(Char::isLetterOrDigit)?.uppercaseChar()?.toString()
     Box(
-        modifier.aspectRatio(1f).clip(RoundedCornerShape(14.dp)).background(Brush.linearGradient(listOf(colour, dark))),
+        modifier.aspectRatio(1f).clip(RoundedCornerShape(14.dp)).background(Brush.linearGradient(listOf(colour, dark)))
+            .then(visibility),
         contentAlignment = Alignment.Center,
     ) {
         Canvas(Modifier.matchParentSize()) {
@@ -291,6 +309,7 @@ internal fun ArchiveArtwork(title: String, modifier: Modifier = Modifier, showMo
             maxLines = 1,
             modifier = Modifier.clearAndSetSemantics {},
         )
+        if (remoteSupported) PublisherArtwork(programme, pixels, visible, Modifier.matchParentSize(), fit, showCredit)
     }
 }
 
@@ -339,7 +358,7 @@ internal fun FeaturedEpisode(
     ) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                ArchiveArtwork(row.programme ?: episode.title, Modifier.weight(.36f))
+                ArchiveArtwork(row.programme ?: episode.title, Modifier.weight(.36f), programme = episode.programme)
                 Column(Modifier.weight(.64f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(stringResource(if (resumed) R.string.archive_continue_listening else R.string.archive_featured),
                         color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
@@ -368,7 +387,10 @@ internal fun FeaturedEpisode(
     }
 }
 
-internal data class ShelfTile(val id: String, val title: String, val artTitle: String, val note: String?, val open: () -> Unit)
+internal data class ShelfTile(
+    val id: String, val title: String, val artTitle: String, val note: String?, val programme: ArchiveId?,
+    val open: () -> Unit,
+)
 
 @Composable
 internal fun ArtworkShelf(title: String, tag: String, scroll: LazyListState, tiles: List<ShelfTile>) {
@@ -391,7 +413,7 @@ internal fun ArtworkShelf(title: String, tag: String, scroll: LazyListState, til
                             .clickable(onClick = tile.open, role = Role.Button).testTag("tile:${tile.id}").padding(8.dp),
                         verticalArrangement = Arrangement.spacedBy(5.dp),
                     ) {
-                        ArchiveArtwork(tile.artTitle, Modifier.fillMaxWidth())
+                        ArchiveArtwork(tile.artTitle, Modifier.fillMaxWidth(), programme = tile.programme)
                         Text(tile.title, style = MaterialTheme.typography.titleSmall,
                             maxLines = 2, overflow = TextOverflow.Ellipsis)
                         tile.note?.let { note -> Text(note, style = MaterialTheme.typography.bodySmall,

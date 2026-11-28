@@ -1,7 +1,11 @@
 package pl.prplus.archive.catalog
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import java.net.URI
 import java.security.MessageDigest
 import java.time.Clock
@@ -32,6 +36,71 @@ class PublicRadioArchive private constructor(
         require(maxPages in 1..40)
         return repository.synchronize(this, RefreshMode.OBSERVATIONAL, restart, maxPages)
     }
+
+    /** Explicit, bounded, keyset-resumable read of the first HTML page only. No image/audio requests. */
+    internal suspend fun refreshArtwork(repository: ArchiveRepository, restart: Boolean, maxProgrammes: Int = 6): ArtworkBackfill =
+        serial.withLock {
+            require(maxProgrammes in 1..12)
+            var state = repository.beginArtworkScan(namespace, restart)
+            repeat(maxProgrammes) {
+                currentCoroutineContext().ensureActive()
+                if (state.complete || state.retryNotBefore?.isAfter(clock.instant()) == true) return@withLock state
+                val entry = repository.nextArtworkTarget(state) ?: return@withLock repository.updateArtworkScan(
+                    state, state.copy(complete = true, failure = null, retryNotBefore = null), null,
+                )
+                val rawPath = entry.path
+                val link = rawPath?.takeIf { programmeArtworkPath(entry.programme, it) }
+                    ?.let { previewLink("https://www.polskieradio.pl$it") }
+                val html = if (link == null) null else try {
+                    transport.read(link.programme.path, clock)
+                } catch (failure: PublicCatalogueRejection) {
+                    if (!failure.localListingFailure) {
+                        val extra = when (failure.failure) {
+                            SourceFailure.RATE_LIMITED -> 30L
+                            SourceFailure.TIMEOUT, SourceFailure.TEMPORARILY_UNAVAILABLE -> 5L
+                            else -> 0L
+                        }
+                        val supplied = failure.retryNotBefore?.takeIf { it.toEpochMilliSafe() }
+                        val deadline = listOfNotNull(supplied, clock.instant().plusSeconds(extra).takeIf { extra > 0L }).maxOrNull()
+                        return@withLock repository.updateArtworkScan(
+                            state, state.copy(failure = failure.failure, retryNotBefore = deadline), null,
+                        )
+                    }
+                    null // one known local listing gap cannot starve later programmes
+                }
+                val artwork = if (link == null) null else {
+                    val unavailable = ProgrammeArtwork(entry.programme, link.programme.path, ArtworkFinding.REJECTED)
+                    if (html == null) unavailable else withContext(Dispatchers.Default) {
+                        // A successfully admitted but unrecognised programme document
+                        // cannot block subsequent programmes. This is not a claim
+                        // the programme has no picture or that the archive is complete.
+                        try {
+                            val listing = PublicCatalogueHtml.episodes(html, link.station, link.programme, 1)
+                            programmeArt(html, link.station, link.programme, listing.showName) ?: unavailable
+                        } catch (_: PublicCatalogueRejection) {
+                            unavailable
+                        } catch (_: IllegalArgumentException) {
+                            unavailable
+                        }
+                    }
+                }
+                val finding = artwork?.finding ?: ArtworkFinding.REJECTED
+                val next = state.copy(
+                    after = entry.programme.sourceKey, checked = state.checked + 1,
+                    located = state.located + if (finding == ArtworkFinding.LOCATED) 1 else 0,
+                    missing = state.missing + if (finding == ArtworkFinding.MISSING) 1 else 0,
+                    rejected = state.rejected + if (finding == ArtworkFinding.REJECTED) 1 else 0,
+                    complete = entry.programme.sourceKey == state.upper,
+                    failure = null, retryNotBefore = null,
+                )
+                val saved = repository.updateArtworkScan(state, next, artwork)
+                if (saved != next) return@withLock saved
+                state = saved
+            }
+            state
+        }
+
+    private fun java.time.Instant.toEpochMilliSafe() = runCatching(::toEpochMilli).isSuccess
 
     /**
      * Import an exact, user-supplied publisher programme or episode link without
@@ -97,7 +166,9 @@ class PublicRadioArchive private constructor(
 
                 val cursor = DirectProgrammeCursor.parse(request.cursor)
                 val path = link.programme.path + if (cursor.page == 1) "" else "?page=${cursor.page}"
-                val listing = PublicCatalogueHtml.episodes(transport.read(path, clock), link.station, link.programme, cursor.page)
+                val html = transport.read(path, clock)
+                val listing = PublicCatalogueHtml.episodes(html, link.station, link.programme, cursor.page)
+                val art = if (cursor.page == 1) programmeArt(html, link.station, link.programme, listing.showName) else null
                 confirmSameTotal(cursor.reportedTotal, listing.reportedTotal)
                 val entries = if (cursor.page == 1) {
                     base + checkNotNull(link.programme.copy(title = listing.showName).entry(link.station)) + listing.episodes
@@ -105,7 +176,7 @@ class PublicRadioArchive private constructor(
                 val next = if (cursor.page * EPISODES_PER_PAGE < listing.reportedTotal) {
                     DirectProgrammeCursor(cursor.page + 1, listing.reportedTotal).encode()
                 } else null
-                ArchiveReply.Page(CONTRACT_VERSION, entries, next)
+                ArchiveReply.Page(CONTRACT_VERSION, entries, next, artwork = art)
             }
         }
     }
@@ -166,8 +237,12 @@ class PublicRadioArchive private constructor(
         val nextProgramme = if (cursor.index + 1 < directory.programmes.size) {
             cursor.copy(index = cursor.index + 1, page = 1, reportedTotal = null)
         } else nextStation(cursor.station)
+        var art: ProgrammeArtwork? = null
         val listing = try {
-            PublicCatalogueHtml.episodes(transport.read(path, clock), station, programme, cursor.page)
+            val html = transport.read(path, clock)
+            PublicCatalogueHtml.episodes(html, station, programme, cursor.page).also {
+                if (cursor.page == 1) art = programmeArt(html, station, programme, it.showName)
+            }
         } catch (error: PublicCatalogueRejection) {
             if (!error.localListingFailure) throw error
             return gap(nextProgramme)
@@ -183,8 +258,12 @@ class PublicRadioArchive private constructor(
                 listOf(checkNotNull(programme.copy(title = listing.showName).entry(station))) + listing.episodes
             } else listing.episodes,
             cursor = next,
+            artwork = art,
         )
     }
+
+    private fun programmeArt(html: String, station: PublicStationDirectory, programme: PublicProgrammeLink, title: String): ProgrammeArtwork? =
+        ProgrammeArtworkHtml.inspect(html, programme.programmeId(station), programme.path, title)
 
     private fun confirmSameTotal(expected: Int?, actual: Int) {
         if (expected != null && expected != actual) {
@@ -198,8 +277,8 @@ class PublicRadioArchive private constructor(
     private fun gap(cursor: ListingCursor?) =
         ArchiveReply.Page(CONTRACT_VERSION, emptyList(), cursor?.encode(), skippedListing = true)
 
-    private fun page(entries: List<ArchiveEntry>, cursor: ListingCursor?) =
-        ArchiveReply.Page(CONTRACT_VERSION, entries, cursor?.encode())
+    private fun page(entries: List<ArchiveEntry>, cursor: ListingCursor?, artwork: ProgrammeArtwork? = null) =
+        ArchiveReply.Page(CONTRACT_VERSION, entries, cursor?.encode(), artwork = artwork)
 
     companion object {
         val NAMESPACE = ArchiveNamespace("polskie-radio-public-web")

@@ -25,6 +25,7 @@ sealed interface ArchiveReply {
         val finalTotals: ArchiveCounts? = null,
         val removals: Set<EntryKey> = emptySet(),
         val skippedListing: Boolean = false,
+        val artwork: ProgrammeArtwork? = null,
     ) : ArchiveReply
 
     data class Rejected(val failure: SourceFailure, val retryNotBefore: Instant? = null) : ArchiveReply

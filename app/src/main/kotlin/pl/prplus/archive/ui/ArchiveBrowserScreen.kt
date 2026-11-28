@@ -61,6 +61,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import pl.prplus.archive.R
+import pl.prplus.archive.artwork.ArtworkSettings
+import pl.prplus.archive.artwork.ArtworkSource
 import pl.prplus.archive.catalog.EntryKind
 import pl.prplus.archive.catalog.Episode
 import pl.prplus.archive.catalog.IndexCoverage
@@ -260,7 +262,7 @@ internal fun ArchiveBrowserScreen(
                         ArtworkShelf(
                             stringResource(R.string.library_favourites), "favourites", rails.getValue("favourites"),
                             state.shelves.favourites.map { personal ->
-                                ShelfTile(personal.id.sourceKey, personal.title, personal.title, personal.linked?.station) {
+                                ShelfTile(personal.id.sourceKey, personal.title, personal.title, personal.linked?.station, personal.linked?.artworkProgramme) {
                                     val row = personal.linked
                                     if (row == null) model.selectTab(ArchiveTab.FAVOURITES) else model.open(row)
                                 }
@@ -334,7 +336,10 @@ internal fun ArchiveBrowserScreen(
                         }
                         if (state.hasMore || state.offset > 0) item("library-page") { Body { BrowsePage(state, model) } }
                     }
-                    ArchiveScreenKind.SETTINGS -> item("settings") { Body { AppearanceCard(appearance, setAppearance) } }
+                    ArchiveScreenKind.SETTINGS -> {
+                        item("settings") { Body { AppearanceCard(appearance, setAppearance) } }
+                        item("artwork-settings") { Body { ArtworkSettings() } }
+                    }
                     ArchiveScreenKind.IMPORT -> item("link-import") { Body { ImportForm(state, model) } }
                     ArchiveScreenKind.EPISODE -> item("detail") {
                         Body {
@@ -361,12 +366,13 @@ internal fun ArchiveBrowserScreen(
                                     ArchiveScreenKind.HOME, ArchiveScreenKind.CATALOGUE -> Section(stringResource(R.string.archive_stations))
                                     else -> state.detail?.let {
                                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(13.dp)) {
-                                            ArchiveArtwork(it.entry.title, Modifier.widthIn(max = 90.dp).weight(.30f))
+                                            ArchiveArtwork(it.entry.title, Modifier.widthIn(max = 90.dp).weight(.30f), programme = it.artworkProgramme, fit = true, showCredit = true)
                                             Column(Modifier.weight(.70f)) {
                                                 Section(it.entry.title)
                                                 it.station?.let { x -> Text(x, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                                             }
                                         }
+                                        ArtworkSource(it.artworkProgramme)
                                     }
                                 }
                                 if (state.route != ArchiveRoute.Home) LibraryError(state, model)
@@ -427,7 +433,7 @@ internal fun ArchiveBrowserScreen(
 }
 
 private fun ArchiveRow.tile(model: ArchiveBrowserModel, note: String? = null) = ShelfTile(
-    key.id.sourceKey, entry.title, programme ?: entry.title, note,
+    key.id.sourceKey, entry.title, programme ?: entry.title, note, artworkProgramme,
 ) { model.open(this) }
 
 @Composable
@@ -456,7 +462,8 @@ private fun PersonalCard(row: PersonalRow, model: ArchiveBrowserModel) {
     Card(Modifier.fillMaxWidth().testTag("personal:${row.id.namespace.value}:${row.id.sourceKey}")) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                ArchiveArtwork(row.linked?.programme ?: row.title, Modifier.widthIn(max = 58.dp).weight(.27f), showMonogram = false)
+                ArchiveArtwork(row.linked?.programme ?: row.title, Modifier.widthIn(max = 58.dp).weight(.27f),
+                    showMonogram = false, programme = row.linked?.artworkProgramme)
                 Text(row.linked?.entry?.title ?: row.title, Modifier.weight(.73f), style = MaterialTheme.typography.titleMedium)
             }
             row.history?.let { HistoryMark(it) }
@@ -596,7 +603,8 @@ private fun CatalogueRow(row: ArchiveRow, model: ArchiveBrowserModel) {
             .clickable(role = Role.Button) { model.open(row) }.testTag("row:${row.key.id.sourceKey}"),
     ) {
         Row(Modifier.padding(13.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            ArchiveArtwork(row.programme ?: row.entry.title, Modifier.widthIn(max = 64.dp).weight(.25f), showMonogram = false)
+            ArchiveArtwork(row.programme ?: row.entry.title, Modifier.widthIn(max = 64.dp).weight(.25f),
+                showMonogram = false, programme = row.artworkProgramme)
             Column(Modifier.weight(.75f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(stringResource(row.key.kind.label()), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
                 Text(row.entry.title, style = MaterialTheme.typography.titleMedium)
@@ -621,8 +629,10 @@ private fun EpisodeDetail(
     openPlayer: () -> Unit,
 ) {
     val episode = row.entry as? Episode ?: return
-    ArchiveArtwork(row.programme ?: episode.title, Modifier.widthIn(max = 186.dp).fillMaxWidth(.55f))
+    ArchiveArtwork(row.programme ?: episode.title, Modifier.widthIn(max = 186.dp).fillMaxWidth(.55f),
+        programme = row.artworkProgramme, fit = true, showCredit = true)
     Section(episode.title)
+    ArtworkSource(row.artworkProgramme)
     history?.let { HistoryMark(it) }
     row.station?.let { Text(it) }
     row.programme?.let { Text(it) }

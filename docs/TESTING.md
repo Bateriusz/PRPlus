@@ -102,6 +102,12 @@ cannot substitute for the service's final recorder flush and release. Fixture
 controllers own and release the Media3 future even if connection acquisition
 times out; a replacement fixture cannot overwrite another owner's configuration.
 
+The [artwork checks](ARTWORK.md) use synthetic programme HTML and original
+raster artwork created in the emulator. The local TLS transport fixture uses
+checked in-process loopback mapping; normal test CI must never depend on
+publisher image endpoints. Verify the four named artwork screenshots in
+addition to the existing redesign and playback evidence.
+
 Do not require production endpoints, private credentials or copyrighted audio for deterministic tests.
 
 ## Failure diagnostics and review

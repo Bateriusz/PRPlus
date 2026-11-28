@@ -10,6 +10,7 @@ internal fun saveUiScreenshot(name: String) {
         "home", "link-preview", "programme-complete", "player", "mini-player",
         "redesign-home-active", "redesign-catalogue", "redesign-catalogue-restored", "redesign-search-initial", "redesign-search-results",
         "redesign-programme", "redesign-favourites", "redesign-history", "redesign-full-player", "redesign-partial", "redesign-light",
+        "artwork-home", "artwork-mini", "artwork-full", "artwork-fallback",
     ))
     val instrumentation = InstrumentationRegistry.getInstrumentation()
     val screenshot = checkNotNull(instrumentation.uiAutomation.takeScreenshot())
