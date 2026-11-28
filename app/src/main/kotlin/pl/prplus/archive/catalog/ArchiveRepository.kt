@@ -1,0 +1,174 @@
+package pl.prplus.archive.catalog
+
+import android.content.Context
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import java.io.Closeable
+import java.io.IOException
+import java.time.Clock
+import java.time.Instant
+
+/**
+ * Local metadata archive. Synchronization happens only when a caller explicitly
+ * supplies a source; reads always work from SQLite with no source connection.
+ */
+class ArchiveRepository(
+    context: Context,
+    databaseName: String? = "archive.db",
+    private val clock: Clock = Clock.systemUTC(),
+    private val io: CoroutineDispatcher = Dispatchers.IO,
+    private val fetchTimeoutMillis: Long = 15_000,
+) : Closeable {
+    private val database = ArchiveDatabase(context, databaseName)
+
+    init {
+        require(fetchTimeoutMillis in 1..60_000)
+    }
+
+    suspend fun status(namespace: ArchiveNamespace): IndexStatus =
+        withContext(io) { database.status(namespace) }
+
+    suspend fun search(query: String, limit: Int = 50): List<ArchiveEntry> =
+        withContext(io) {
+            require(limit in 1..100)
+            PolishSearch.prefixMatch(query)?.let { database.search(it, limit) }.orEmpty()
+        }
+
+    suspend fun entries(
+        namespace: ArchiveNamespace,
+        kind: EntryKind,
+        parent: EntryKey? = null,
+        limit: Int = 100,
+    ): List<ArchiveEntry> = withContext(io) {
+        require(limit in 1..500)
+        if (parent != null) {
+            require(parent.id.namespace == namespace)
+            require(kind == EntryKind.PROGRAMME && parent.kind == EntryKind.STATION ||
+                kind == EntryKind.EPISODE && parent.kind == EntryKind.PROGRAMME)
+        }
+        database.entries(namespace, kind, parent, limit)
+    }
+
+    /**
+     * Runs a bounded number of pages. Calling again resumes an interrupted attempt
+     * of the same mode; a failed source is never contacted in the background.
+     */
+    suspend fun synchronize(
+        source: ArchiveSource,
+        mode: RefreshMode = RefreshMode.FULL,
+        restart: Boolean = false,
+        maxPages: Int = 40,
+    ): IndexStatus = withContext(io) {
+        require(maxPages in 1..1_000)
+        val coroutine = currentCoroutineContext()
+        coroutine.ensureActive()
+        val namespace = source.namespace
+        val checkpoint = (source as? ScopedObservation)?.checkpointScope
+        require(checkpoint == null || mode == RefreshMode.OBSERVATIONAL)
+        val attemptAt = now()
+        var expected = database.begin(namespace, mode, restart, attemptAt, checkpoint)
+        if (expected.retryAt?.isAfter(attemptAt) == true) {
+            return@withContext database.status(namespace, checkpoint).copy(
+                failure = expected.failure, retryNotBefore = expected.retryAt,
+            )
+        }
+        if (expected.failure?.terminal == true) return@withContext database.status(namespace, checkpoint)
+
+        repeat(maxPages) {
+            coroutine.ensureActive()
+            val request = ArchiveRequest(
+                expected.cursor,
+                expected.completeRevision.takeIf { expected.mode == RefreshMode.INCREMENTAL },
+            )
+            val response = try {
+                withTimeoutOrNull(fetchTimeoutMillis) { source.fetch(request) }
+                    ?: ArchiveReply.Rejected(SourceFailure.TIMEOUT)
+            } catch (_: IOException) {
+                ArchiveReply.Rejected(SourceFailure.TEMPORARILY_UNAVAILABLE)
+            }
+            coroutine.ensureActive()
+            when (response) {
+                is ArchiveReply.Rejected -> {
+                    database.reject(expected, response.failure, retryDeadline(response))
+                    return@withContext database.status(namespace, checkpoint)
+                }
+                is ArchiveReply.Page -> {
+                    expected = try {
+                        validate(response, expected)
+                        database.apply(expected, response, now(), coroutine::ensureActive)
+                            ?: return@withContext database.status(namespace, checkpoint)
+                    } catch (invalid: InvalidPage) {
+                        database.reject(expected, invalid.failure)
+                        return@withContext database.status(namespace, checkpoint)
+                    }
+                    if (expected.mode == null) return@withContext database.status(namespace, checkpoint)
+                }
+            }
+        }
+        database.status(namespace, checkpoint)
+    }
+
+    override fun close() = database.close()
+
+    private fun now(): Instant = Instant.ofEpochMilli(clock.millis())
+
+    private fun retryDeadline(response: ArchiveReply.Rejected): Instant? {
+        if (response.failure.terminal) return null
+        val minimum = when (response.failure) {
+            SourceFailure.RATE_LIMITED -> now().plusSeconds(30)
+            SourceFailure.TIMEOUT, SourceFailure.TEMPORARILY_UNAVAILABLE -> now().plusSeconds(5)
+            else -> null
+        }
+        val supplied = response.retryNotBefore
+            ?.takeIf { it <= Instant.ofEpochMilli(Long.MAX_VALUE) }
+        return listOfNotNull(minimum, supplied).maxOrNull()
+    }
+}
+
+private val SourceFailure.terminal: Boolean
+    get() = when (this) {
+        SourceFailure.NOT_AUTHORIZED, SourceFailure.INVALID_METADATA, SourceFailure.REVISION_CHANGED,
+        SourceFailure.COVERAGE_MISMATCH, SourceFailure.CURSOR_CYCLE -> true
+        else -> false
+    }
+
+private fun validate(page: ArchiveReply.Page, state: SyncState) {
+    fun validText(text: String, limit: Int) =
+        text.isNotBlank() && text.length <= limit && text.none(Char::isISOControl)
+
+    fun validReference(ref: String): Boolean =
+        validText(ref, 512) && "://" !in ref && '?' !in ref && '#' !in ref
+
+    fun validPresenters(presenters: List<String>): Boolean =
+        presenters.size <= 20 && presenters.all { validText(it, 256) }
+
+    val namespace = state.namespace
+    val pageShape = validText(page.revision, 256) &&
+        (page.nextCursor?.let { validText(it, 1024) } ?: true) &&
+        (if (state.mode == RefreshMode.OBSERVATIONAL) page.finalTotals == null
+        else (page.nextCursor == null) == (page.finalTotals != null)) &&
+        (!page.skippedListing || state.mode == RefreshMode.OBSERVATIONAL && page.entries.isEmpty()) &&
+        page.entries.size <= 1_000 && page.removals.size <= 1_000 &&
+        (state.mode == RefreshMode.INCREMENTAL || page.removals.isEmpty()) &&
+        page.removals.all { it.id.namespace == namespace }
+    if (!pageShape) throw InvalidPage(SourceFailure.INVALID_METADATA)
+
+    for (entry in page.entries) {
+        val refs = listOfNotNull(entry.provenance?.catalogueRef, entry.provenance?.artworkRef)
+        val metadata = when (entry) {
+            is Station -> true
+            is Programme -> entry.station.namespace == namespace && validPresenters(entry.presenters)
+            is Episode -> entry.programme.namespace == namespace && validPresenters(entry.presenters) &&
+                (entry.durationSeconds?.let { it >= 0 } ?: true) &&
+                (entry.part?.group?.namespace?.let { it == namespace } ?: true) &&
+                ((entry.media as? ArchiveMedia.Reference)?.locator?.let(::validReference) ?: true)
+        }
+        if (entry.id.namespace != namespace || !validText(entry.title, 1024) ||
+            entry.provenance != null && refs.isEmpty() || !refs.all(::validReference) || !metadata
+        ) throw InvalidPage(SourceFailure.INVALID_METADATA)
+    }
+}

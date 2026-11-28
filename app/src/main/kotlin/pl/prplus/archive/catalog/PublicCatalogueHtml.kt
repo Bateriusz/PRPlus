@@ -1,0 +1,238 @@
+package pl.prplus.archive.catalog
+
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.intOrNull
+import java.time.LocalDateTime
+import java.time.OffsetDateTime
+import java.time.format.DateTimeParseException
+
+/**
+ * Reads the data already sent as part of normal public station/programme HTML. This
+ * transport shape is not an official API; if it changes, stop instead of guessing
+ * new links, clearing data, or pretending an unrecognised page is empty.
+ */
+internal object PublicCatalogueHtml {
+    private val push = Regex("""<script(?:\s[^>]*)?>\s*self\.__next_f\.push\(([\s\S]*?)\)\s*</script>""")
+    private val recordId = Regex("[a-f0-9]{1,8}")
+    private val anchor = Regex("""<a\b[^>]*?\bhref="([^"]+)"[^>]*>""")
+
+    fun directory(html: String, station: PublicStationDirectory): PublicDirectoryPage {
+        val objects = extract(html, station.path, "categoryId")
+        val data = objects.filter {
+            it.text("station") == station.id && (it["data"] as? JsonArray)?.all { row ->
+                row is JsonObject && row.containsKey("categoryId") && row.containsKey("name")
+            } == true
+        }.singleOrNull()?.get("data") as? JsonArray ?: malformedPublicCatalogue()
+        if (data.size > 500) malformedPublicCatalogue()
+        val links = anchor.findAll(html).map { it.groupValues[1] }.mapNotNull { href ->
+            val match = PROGRAMME_LINK.matchEntire(href) ?: return@mapNotNull null
+            if (match.groupValues[1] == station.id) match.groupValues[3].toInt() to href else null
+        }.distinct().groupBy({ it.first }, { it.second })
+        val programmes = data.map {
+            val row = it as JsonObject
+            val category = row.number("categoryId")?.takeIf { n -> n > 0 } ?: malformedPublicCatalogue()
+            val path = links[category]?.firstOrNull() ?: malformedPublicCatalogue()
+            PublicProgrammeLink(category, path, row.requiredText("name"), presenters(row))
+        }.associateUniquelyByCategory()
+        if (links.keys != programmes.keys) malformedPublicCatalogue()
+        val supplemental = station.historicalLinks.map { link ->
+            val match = PROGRAMME_LINK.matchEntire(link) ?: malformedPublicCatalogue()
+            if (match.groupValues[1] != station.id) malformedPublicCatalogue()
+            PublicProgrammeLink(match.groupValues[3].toInt(), link)
+        }.associateUniquelyByCategory()
+        // Fetch documented historical imports first, then traverse all discovered
+        // programmes. Wiernik is a source gap supplement, not a search allowlist.
+        val combined = supplemental.map { (id, ref) -> programmes[id] ?: ref } +
+            programmes.filterKeys { it !in supplemental }.values.sortedBy(PublicProgrammeLink::category)
+        if (combined.size > 500) malformedPublicCatalogue()
+        return PublicDirectoryPage(combined)
+    }
+
+    fun episodes(
+        html: String,
+        station: PublicStationDirectory,
+        programme: PublicProgrammeLink,
+        page: Int,
+    ): PublicEpisodePage {
+        val path = programme.path + if (page == 1) "" else "?page=$page"
+        val listing = extract(html, path, "showEpisodes").singleOrNull {
+            it.text("antenna") == station.id && it.number("categoryId") == programme.category &&
+                it.containsKey("showEpisodes") && it.containsKey("total")
+        } ?: malformedPublicCatalogue()
+        val episodes = listing["showEpisodes"] as? JsonArray ?: malformedPublicCatalogue()
+        val total = listing.number("total")?.takeIf { it in 0..MAX_REPORTED_EPISODES }
+            ?: malformedPublicCatalogue()
+        val remaining = total - (page - 1) * EPISODES_PER_PAGE
+        if (episodes.size != remaining.coerceIn(0, EPISODES_PER_PAGE) || (remaining <= 0 && page > 1)) {
+            throw PublicCatalogueRejection(SourceFailure.COVERAGE_MISMATCH)
+        }
+        val entries = episodes.map {
+            val row = it as? JsonObject ?: malformedListingRow()
+            episode(row, station, programme)
+        }
+        return PublicEpisodePage(listing.requiredText("showName", scoped = true), total, entries)
+    }
+
+    fun episodeDetail(html: String, link: PublicCatalogueLink): PublicEpisodeDetail {
+        val path = checkNotNull(link.episodePath)
+        val records = extract(html, path, "articleId").filter {
+            it.text("antenna") == link.station.id && it.number("categoryId") == link.programme.category &&
+                it.containsKey("showTitle") && it.containsKey("articleId")
+        }
+        val requestedMediaId = path.substringAfterLast(',')
+        return records.map {
+            PublicEpisodeDetail(
+                it.requiredText("showTitle", scoped = true),
+                episode(it, link.station, link.programme, requestedMediaId),
+            )
+        }.distinct().singleOrNull() ?: malformedPublicCatalogue()
+    }
+
+    private fun episode(
+        row: JsonObject,
+        station: PublicStationDirectory,
+        programme: PublicProgrammeLink,
+        detailMediaId: String? = null,
+    ): Episode {
+        val parent = programme.programmeId(station)
+        val articleId = row.number("articleId")?.takeIf { n -> n > 0 } ?: malformedListingRow()
+        val candidates = (row["sounds"] as? JsonArray)?.mapNotNull { sound ->
+            val locator = (sound as? JsonPrimitive)?.takeIf { it.isString }?.content ?: return@mapNotNull null
+            // Detail HTML still declares an old cleartext locator on the same host.
+            // Upgrade only that exact published host/path shape, never request HTTP.
+            publicMp3Reference(
+                if (detailMediaId != null) locator.replaceFirst("http://static.prsa.pl/", "https://static.prsa.pl/")
+                else locator,
+            )
+        }.orEmpty()
+        val media = if (detailMediaId == null) candidates.firstOrNull() else {
+            val selected = candidates.firstOrNull { it.locator == "mp3:$detailMediaId" }
+            if (selected == null && candidates.isNotEmpty()) malformedPublicCatalogue()
+            selected
+        }
+        return Episode(
+            id = ArchiveId(PublicRadioArchive.NAMESPACE, "${parent.sourceKey}:$articleId"),
+            programme = parent,
+            title = row.requiredText("title", scoped = true),
+            broadcastTime = row.text("date")?.let(::broadcastTime),
+            durationSeconds = row.number("duration")?.takeIf { it >= 0 }?.toLong(),
+            media = media ?: ArchiveMedia.Unknown,
+            provenance = ArchiveProvenance("article:$articleId"),
+        )
+    }
+
+    private fun malformedListingRow(): Nothing = throw PublicCatalogueRejection(
+        SourceFailure.INVALID_METADATA, localListingFailure = true,
+    )
+
+    private fun extract(html: String, path: String, marker: String): List<JsonObject> {
+        val stream = buildString {
+            push.findAll(html).forEach { m ->
+                val packet = Json.parseToJsonElement(m.groupValues[1]) as? JsonArray
+                    ?: malformedPublicCatalogue()
+                val json = packet.getOrNull(1) as? JsonPrimitive
+                if (json?.isString == true && (packet.firstOrNull() as? JsonPrimitive)?.intOrNull == 1) {
+                    append(json.content)
+                }
+            }
+        }
+        val records = jsonRecords(stream).filter {
+            "\"$marker\"" in it || "\"urlParts\"" in it
+        }.flatMap { Json.parseToJsonElement(it).objects() }.toList()
+        val pathParts = records.mapNotNull { it["urlParts"] as? JsonArray }.singleOrNull()
+            ?: malformedPublicCatalogue()
+        if (pathParts.map { (it as? JsonPrimitive)?.takeIf(JsonPrimitive::isString)?.content } != path.split('/')) {
+            malformedPublicCatalogue()
+        }
+        return records
+    }
+
+    private fun jsonRecords(stream: String): Sequence<String> = sequence {
+        // The inline payload is a byte-framed Flight stream, not always JSON-lines:
+        // a T<hex>, text frame may contain newlines and touch the next JSON record.
+        // Its count is UTF-8 bytes, not Kotlin UTF-16 code units.
+        val bytes = stream.toByteArray(Charsets.UTF_8)
+        fun nextByte(from: Int, value: Char): Int {
+            for (i in from until bytes.size) if (bytes[i] == value.code.toByte()) return i
+            return -1
+        }
+
+        var index = 0
+        while (index < bytes.size) {
+            val colon = nextByte(index, ':')
+            if (colon !in (index + 1)..(index + 8) || !recordId.matches(bytes.decodeToString(index, colon))) {
+                malformedPublicCatalogue()
+            }
+            val start = colon + 1
+            if (start >= bytes.size) malformedPublicCatalogue()
+            if (bytes[start] == 'T'.code.toByte()) {
+                val comma = nextByte(start + 1, ',')
+                if (comma !in (start + 2)..(start + 9)) malformedPublicCatalogue()
+                val length = bytes.decodeToString(start + 1, comma).toIntOrNull(16)
+                    ?.takeIf { it in 0..(bytes.size - comma - 1) } ?: malformedPublicCatalogue()
+                index = comma + 1 + length
+                continue
+            }
+            val newline = nextByte(start, '\n')
+            val end = if (newline == -1) bytes.size else newline
+            if (bytes[start] == '['.code.toByte() || bytes[start] == '{'.code.toByte()) {
+                yield(bytes.decodeToString(start, end))
+            }
+            index = end + 1
+        }
+    }
+
+    private fun JsonElement.objects(depth: Int = 0): Sequence<JsonObject> = sequence {
+        if (depth >= 64) return@sequence
+        when (this@objects) {
+            is JsonObject -> {
+                yield(this@objects)
+                values.forEach { yieldAll(it.objects(depth + 1)) }
+            }
+            is JsonArray -> forEach { yieldAll(it.objects(depth + 1)) }
+            else -> Unit
+        }
+    }
+
+    private fun List<PublicProgrammeLink>.associateUniquelyByCategory(): Map<Int, PublicProgrammeLink> =
+        associateBy(PublicProgrammeLink::category).also { if (it.size != size) malformedPublicCatalogue() }
+
+    private fun JsonObject.text(key: String): String? =
+        (get(key) as? JsonPrimitive)?.takeIf { it.isString }?.content
+
+    private fun JsonObject.number(key: String): Int? =
+        (get(key) as? JsonPrimitive)?.takeUnless { it.isString }?.intOrNull
+
+    private fun JsonObject.requiredText(key: String, scoped: Boolean = false): String =
+        text(key)?.takeIf { goodText(it, 1_024) }
+            ?: if (scoped) malformedListingRow() else malformedPublicCatalogue()
+
+    private fun goodText(text: String, maxLength: Int): Boolean =
+        text.isNotBlank() && text.length <= maxLength && text.none(Char::isISOControl)
+
+    private fun presenters(row: JsonObject): List<String> =
+        (row["hosts"] as? JsonArray)?.mapNotNull {
+            val host = it as? JsonObject ?: return@mapNotNull null
+            listOfNotNull(host.text("name"), host.text("surname")).joinToString(" ")
+                .takeIf { name -> goodText(name, 256) }
+        }?.distinct()?.take(20).orEmpty()
+
+    private fun broadcastTime(text: String): BroadcastTime? = try {
+        BroadcastTime.WithOffset(OffsetDateTime.parse(text))
+    } catch (_: DateTimeParseException) {
+        try {
+            BroadcastTime.Local(LocalDateTime.parse(text))
+        } catch (_: DateTimeParseException) {
+            null
+        }
+    }
+}
+
+internal data class PublicEpisodePage(val showName: String, val reportedTotal: Int, val episodes: List<Episode>)
+
+
+internal data class PublicEpisodeDetail(val showName: String, val episode: Episode)

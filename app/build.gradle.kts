@@ -39,12 +39,16 @@ kotlin {
 
 dependencies {
     implementation(platform(libs.compose.bom))
+    implementation(libs.coroutines.core)
+    implementation(libs.serialization.json)
+    implementation(libs.okhttp)
     implementation(libs.activity.compose)
     implementation(libs.compose.foundation)
     implementation(libs.compose.material3)
     implementation(libs.compose.ui)
 
     testImplementation(libs.junit)
+    testImplementation(libs.mockwebserver)
 
     androidTestImplementation(platform(libs.compose.bom))
     androidTestImplementation(libs.androidx.test.junit)

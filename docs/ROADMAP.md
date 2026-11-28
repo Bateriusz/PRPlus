@@ -16,7 +16,7 @@ GitHub Issues are the source of truth for task details and acceptance criteria. 
 
 ## Gates
 
-- **Feasibility:** [PRP-1 research decision](research/polish-radio-archive.md): no-go for production access until the broadcaster's authorized catalogue boundary, enumeration contract and client playback rights/path are established. Continue the neutral #2/#3 foundation without live endpoints; do not silently replace archive-wide acceptance with fixture-only results.
+- **Feasibility:** [PRP-1 research](research/polish-radio-archive.md) initially did not verify a complete catalogue or media path. The [PRP-4 public pilot](ARCHIVE_PUBLIC.md) establishes concrete metadata and sampled HTTP MP3 access for ordinary public pages. There is still no authoritative archive-wide enumeration contract or release clearance; do not imply complete coverage or silently replace it with fixtures.
 - **Development foundation:** PRP-2 then PRP-3. CI needs a real Android project to compile; demonstrate a green run and failure diagnostics before feature work. Branch protection must be configured or owner action documented.
 - **Feature development:** PRP-4 through PRP-7. Keep each feature in a reviewed PR with deterministic tests.
 - **Release:** PRP-8. Require successful CI, actual device acceptance, rights and privacy review and explicit approval for public distribution. PRP-9 is independent from the MVP release gate and required PR checks.
