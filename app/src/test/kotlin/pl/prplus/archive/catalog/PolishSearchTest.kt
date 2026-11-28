@@ -24,13 +24,13 @@ class PolishSearchTest {
     @Test
     fun outputOnlyContainsBoundedPrefixTokensNotFtsOperators() {
         assertEquals(
-            "search_terms:w* AND search_terms:or* AND search_terms:not* AND broadcast_terms:d20260712",
+            "search_terms:w* search_terms:or* search_terms:not* broadcast_terms:d20260712",
             PolishSearch.prefixMatch("W OR \"NOT\"\n2026-07-12"),
         )
         assertNull(PolishSearch.prefixMatch("\"\" ** :: ?? 💿"))
         assertNull(PolishSearch.prefixMatch("2024-04-31"))
         assertEquals("broadcast_terms:m202404", PolishSearch.prefixMatch("2024-04"))
-        val conjunctions = PolishSearch.prefixMatch((1..30).joinToString(" ") { "term$it" })!!.split(" AND ")
+        val conjunctions = PolishSearch.prefixMatch((1..30).joinToString(" ") { "term$it" })!!.split(' ')
         assertEquals(16, conjunctions.size)
     }
 }

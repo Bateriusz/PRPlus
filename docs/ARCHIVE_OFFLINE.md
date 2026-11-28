@@ -34,7 +34,8 @@ fixtures, and there is no new network permission, background job or audio cache.
   stored canonical title *Rocka klasyka według Wiernika* matches both
   `ROCKA KLASYKA WG WIERNIKA` and `rocka klasyka wedlug wiernika` without
   an alternate row or changing display spelling. Input is bounded and
-  tokenized before bound-parameter FTS prefix matching. Full ISO dates
+  tokenized before bound-parameter FTS prefix matching. Whitespace implies
+  conjunction, which works with Android's standard FTS4 parser. Full ISO dates
   (`YYYY-MM-DD`) and ISO months (`YYYY-MM`) match exact atoms in a separate
   indexed column, alone or combined with free text; a year alone is also a
   text token. Invalid complete dates yield no hits. This is not a date range API.

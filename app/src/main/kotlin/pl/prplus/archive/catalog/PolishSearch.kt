@@ -41,6 +41,8 @@ internal object PolishSearch {
         }
         if (invalidDate || dates.size > 4) return null
         val text = tokens(freeText).take(16).distinct().map { "search_terms:$it*" }.toList()
-        return (text + dates).joinToString(" AND ").ifEmpty { null }
+        // Android FTS4's standard parser treats capital AND as a search term.
+        // Whitespace is conjunction in both standard and enhanced parsers.
+        return (text + dates).joinToString(" ").ifEmpty { null }
     }
 }
