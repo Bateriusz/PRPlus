@@ -1,5 +1,6 @@
 package pl.prplus.archive.catalog
 
+import android.database.sqlite.SQLiteDatabase
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.CompletableDeferred
@@ -369,6 +370,172 @@ class ArchiveRepositoryTest {
             assertEquals(1, full.requests.size)
             assertEquals(IndexCoverage.COMPLETE, restarted.coverage)
             assertEquals("refreshed", restarted.lastCompleteRevision)
+        }
+        Unit
+    }
+
+    @Test
+    fun observationalListingsResumeButNeverPruneOrCertifyCompleteness() = runBlocking {
+        val name = "prp4-public-fixture-${UUID.randomUUID()}.db"
+        try {
+            ArchiveRepository(context, name).use { repo ->
+                // An existing entry may disappear from a public directory without
+                // certifying a deletion. Its FTS record must survive the next traversal.
+                repo.seed()
+                val first = FakeSource {
+                    ArchiveReply.Page("public-plan", listOf(third, wiernik), "public-tail")
+                }
+                val middle = repo.synchronize(first, RefreshMode.OBSERVATIONAL, maxPages = 1)
+                assertEquals(IndexCoverage.PARTIAL, middle.coverage)
+                assertEquals("public-tail", middle.checkpoint)
+                assertNull(middle.lastCompleteRevision)
+            }
+            ArchiveRepository(context, name).use { repo ->
+                val tail = FakeSource {
+                    assertEquals(ArchiveRequest("public-tail", null), it)
+                    ArchiveReply.Page("public-plan", listOf(itemPart1), null)
+                }
+                val terminal = repo.synchronize(tail, RefreshMode.OBSERVATIONAL)
+                assertEquals(IndexCoverage.PARTIAL, terminal.coverage)
+                assertEquals(inventoryCounts, terminal.counts)
+                assertEquals(2L, terminal.committedPages)
+                assertNull(terminal.checkpoint)
+                assertNull(terminal.lastCompleteAt)
+                assertEquals(listOf(obsolete), repo.search("powtorka orbitalna"))
+                assertEquals(listOf(wiernik), repo.search("ROCKA KLASYKA WG WIERNIKA"))
+
+                val fabricated = FakeSource {
+                    ArchiveReply.Page("public-plan", emptyList(), null, inventoryCounts)
+                }
+                val invalid = repo.synchronize(fabricated, RefreshMode.OBSERVATIONAL)
+                assertEquals(SourceFailure.INVALID_METADATA, invalid.failure)
+                assertEquals(inventoryCounts, invalid.counts)
+
+                val fabricatedRemoval = FakeSource {
+                    ArchiveReply.Page("public-plan", emptyList(), null, removals = setOf(obsolete.key))
+                }
+                val blockedRemoval = repo.synchronize(fabricatedRemoval, RefreshMode.OBSERVATIONAL, restart = true)
+                assertEquals(SourceFailure.INVALID_METADATA, blockedRemoval.failure)
+                assertEquals(listOf(obsolete), repo.search("powtorka orbitalna"))
+            }
+        } finally {
+            context.deleteDatabase(name)
+        }
+        Unit
+    }
+
+    @Test
+    fun scopedLinkDoesNotResetDirectoryOrLoseFreshnessAcrossProcessRestart() = runBlocking {
+        val name = "prp4-scopes-${UUID.randomUUID()}.db"
+        val moment = Instant.parse("2026-01-01T00:00:00Z")
+        val clock = TestClock(moment)
+        val imported = object : ScopedObservation {
+            override val namespace = this@ArchiveRepositoryTest.namespace
+            override val checkpointScope = "programme:trojka:777"
+            override suspend fun fetch(request: ArchiveRequest): ArchiveReply =
+                if (request.cursor == null) {
+                    ArchiveReply.Page("public-plan", listOf(first, unrelated), "direct-tail")
+                } else {
+                    assertEquals("direct-tail", request.cursor)
+                    ArchiveReply.Page("public-plan", listOf(obsolete), null)
+                }
+        }
+        try {
+            ArchiveRepository(context, name, clock).use { repo ->
+                val directory = FakeSource {
+                    ArchiveReply.Page("public-plan", listOf(third, wiernik), "directory-tail")
+                }
+                val firstPass = repo.synchronize(directory, RefreshMode.OBSERVATIONAL, maxPages = 1)
+                assertEquals(moment, firstPass.lastObservedAt)
+                clock.time = moment.plusSeconds(3)
+                val linked = repo.synchronize(imported, RefreshMode.OBSERVATIONAL, maxPages = 1)
+                assertEquals("direct-tail", linked.checkpoint)
+                assertEquals(clock.time, linked.lastObservedAt)
+                assertEquals("directory-tail", repo.status(namespace).checkpoint)
+                assertEquals(clock.time, repo.status(namespace).lastObservedAt)
+            }
+            ArchiveRepository(context, name, clock).use { repo ->
+                val direct = repo.synchronize(imported, RefreshMode.OBSERVATIONAL)
+                assertNull(direct.checkpoint)
+                assertEquals(2L, direct.committedPages)
+                assertEquals(IndexCoverage.PARTIAL, direct.coverage)
+                assertEquals(clock.time, direct.lastObservedAt)
+                assertEquals(listOf(obsolete), repo.search("powtorka orbitalna"))
+                assertEquals("directory-tail", repo.status(namespace).checkpoint)
+                clock.time = moment.plusSeconds(10)
+                val skip = FakeSource {
+                    assertEquals("directory-tail", it.cursor)
+                    ArchiveReply.Page("public-plan", emptyList(), null, skippedListing = true)
+                }
+                val terminal = repo.synchronize(skip, RefreshMode.OBSERVATIONAL)
+                assertEquals(1L, terminal.skippedListings)
+                assertEquals(moment.plusSeconds(3), terminal.lastObservedAt)
+            }
+        } finally {
+            context.deleteDatabase(name)
+        }
+        Unit
+    }
+
+    @Test
+    fun upgradesFixtureDatabaseVersionOneWithoutResettingCheckpointOrCounts() = runBlocking {
+        val name = "prp4-migration-${UUID.randomUUID()}.db"
+        try {
+            val file = context.getDatabasePath(name)
+            file.parentFile?.mkdirs()
+            SQLiteDatabase.openOrCreateDatabase(file, null).use { db ->
+                // Minimal version-one table/row layout needed by the migrated status query.
+                db.execSQL(
+                    """
+                    CREATE TABLE archive_sync (
+                        source TEXT PRIMARY KEY, generation INTEGER NOT NULL,
+                        mode TEXT, revision TEXT, cursor TEXT, pages INTEGER NOT NULL,
+                        complete_revision TEXT, complete_at INTEGER, failure TEXT, retry_at INTEGER
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL("CREATE TABLE archive_entry (source TEXT NOT NULL, kind TEXT NOT NULL)")
+                db.execSQL("INSERT INTO archive_entry (source, kind) VALUES (?, 'PROGRAMME')", arrayOf(namespace.value))
+                db.execSQL(
+                    "INSERT INTO archive_sync (source, generation, mode, revision, cursor, pages) " +
+                        "VALUES (?, 1, 'FULL', 'r1', 'legacy-tail', 2)",
+                    arrayOf(namespace.value),
+                )
+                db.version = 1
+            }
+            ArchiveRepository(context, name).use { repo ->
+                val state = repo.status(namespace)
+                assertEquals("legacy-tail", state.checkpoint)
+                assertEquals(ArchiveCounts(0, 1, 0), state.counts)
+                assertEquals(2L, state.committedPages)
+                assertEquals(0L, state.skippedListings)
+                assertNull(state.lastObservedAt)
+            }
+        } finally {
+            context.deleteDatabase(name)
+        }
+        Unit
+    }
+
+    @Test
+    fun scopedObservationOfChangedRowsInvalidatesUnscopedCompleteSnapshot() = runBlocking {
+        ArchiveRepository(context, null).use { repo ->
+            repo.seed()
+            val renamed = itemPart1.copy(title = "Nowe archiwalne nagranie")
+            val source = object : ScopedObservation {
+                override val namespace = this@ArchiveRepositoryTest.namespace
+                override val checkpointScope = "programme:observed"
+                override suspend fun fetch(request: ArchiveRequest): ArchiveReply =
+                    ArchiveReply.Page("observational", listOf(renamed), null)
+            }
+            val scoped = repo.synchronize(source, RefreshMode.OBSERVATIONAL)
+            assertEquals(IndexCoverage.PARTIAL, scoped.coverage)
+            val global = repo.status(namespace)
+            assertEquals(IndexCoverage.PARTIAL, global.coverage)
+            assertNull(global.lastCompleteRevision)
+            assertNull(global.lastCompleteAt)
+            assertEquals(inventoryCounts, global.counts)
+            assertEquals(listOf(renamed), repo.search("nowe archiwalne nagranie"))
         }
         Unit
     }

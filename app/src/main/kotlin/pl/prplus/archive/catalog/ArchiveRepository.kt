@@ -67,11 +67,16 @@ class ArchiveRepository(
         val coroutine = currentCoroutineContext()
         coroutine.ensureActive()
         val namespace = source.namespace
+        val checkpoint = (source as? ScopedObservation)?.checkpointScope
+        require(checkpoint == null || mode == RefreshMode.OBSERVATIONAL)
         val attemptAt = now()
-        var expected = database.begin(namespace, mode, restart, attemptAt)
-        if (expected.retryAt?.isAfter(attemptAt) == true || expected.failure?.terminal == true) {
-            return@withContext database.status(namespace)
+        var expected = database.begin(namespace, mode, restart, attemptAt, checkpoint)
+        if (expected.retryAt?.isAfter(attemptAt) == true) {
+            return@withContext database.status(namespace, checkpoint).copy(
+                failure = expected.failure, retryNotBefore = expected.retryAt,
+            )
         }
+        if (expected.failure?.terminal == true) return@withContext database.status(namespace, checkpoint)
 
         repeat(maxPages) {
             coroutine.ensureActive()
@@ -89,22 +94,22 @@ class ArchiveRepository(
             when (response) {
                 is ArchiveReply.Rejected -> {
                     database.reject(expected, response.failure, retryDeadline(response))
-                    return@withContext database.status(namespace)
+                    return@withContext database.status(namespace, checkpoint)
                 }
                 is ArchiveReply.Page -> {
                     expected = try {
                         validate(response, expected)
                         database.apply(expected, response, now(), coroutine::ensureActive)
-                            ?: return@withContext database.status(namespace)
+                            ?: return@withContext database.status(namespace, checkpoint)
                     } catch (invalid: InvalidPage) {
                         database.reject(expected, invalid.failure)
-                        return@withContext database.status(namespace)
+                        return@withContext database.status(namespace, checkpoint)
                     }
-                    if (expected.mode == null) return@withContext database.status(namespace)
+                    if (expected.mode == null) return@withContext database.status(namespace, checkpoint)
                 }
             }
         }
-        database.status(namespace)
+        database.status(namespace, checkpoint)
     }
 
     override fun close() = database.close()
@@ -144,7 +149,9 @@ private fun validate(page: ArchiveReply.Page, state: SyncState) {
     val namespace = state.namespace
     val pageShape = validText(page.revision, 256) &&
         (page.nextCursor?.let { validText(it, 1024) } ?: true) &&
-        (page.nextCursor == null) == (page.finalTotals != null) &&
+        (if (state.mode == RefreshMode.OBSERVATIONAL) page.finalTotals == null
+        else (page.nextCursor == null) == (page.finalTotals != null)) &&
+        (!page.skippedListing || state.mode == RefreshMode.OBSERVATIONAL && page.entries.isEmpty()) &&
         page.entries.size <= 1_000 && page.removals.size <= 1_000 &&
         (state.mode == RefreshMode.INCREMENTAL || page.removals.isEmpty()) &&
         page.removals.all { it.id.namespace == namespace }

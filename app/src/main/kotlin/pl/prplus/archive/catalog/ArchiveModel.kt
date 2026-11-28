@@ -77,7 +77,7 @@ sealed interface ArchiveMedia {
     data object Unknown : ArchiveMedia
     data class Unavailable(val reason: Unavailability) : ArchiveMedia
 
-    /** An authorized adapter could later resolve this opaque locator at playback time. */
+    /** A source may resolve this opaque locator; storing it does not prove playback. */
     data class Reference(val locator: String) : ArchiveMedia
 }
 
@@ -120,4 +120,6 @@ data class IndexStatus(
     val lastCompleteAt: Instant?,
     val failure: SourceFailure?,
     val retryNotBefore: Instant?,
+    val skippedListings: Long = 0,
+    val lastObservedAt: Instant? = null,
 )

@@ -1,11 +1,9 @@
-# Offline catalogue substrate (PRP-4 draft)
+# Archive catalogue storage and search (PRP-4)
 
-This change implements a **synthetic/offline** metadata catalogue and its storage
-and search contract. It does not make Polish Radio reachable, resolve playable
-URLs, enumerate a live catalogue, or prove any real coverage. PRP-4's live
-adapter, reference playback and coverage validation remain **blocked** by the
-[PRP-1 decision](research/polish-radio-archive.md). No Android screen is wired to
-fixtures, and there is no new network permission, background job or audio cache.
+The metadata repository supports both deterministic synthetic catalogues and
+the opt-in [public Polish Radio pilot](ARCHIVE_PUBLIC.md). The public source
+is observational: it never certifies exhaustive archive coverage or removes
+entries by omission. No UI, background job or audio cache is wired here.
 
 ## Stable data and search
 
@@ -49,16 +47,17 @@ an optional next cursor, and exact final post-sync counts only on the last
 page. Parent records must precede their children across pages; records in the
 same page may arrive in any order. Identical overlapping entries are
 idempotent and conflicting duplicates, repeated cursors, changed revisions,
-invalid references and invalid metadata stop an attempt. This contract is
-verified against synthetic inputs only; an authorized live adapter may need
-to establish a stronger coverage proof before it can implement it.
+invalid references and invalid metadata stop an attempt. The authoritative
+full/delta contract is tested with synthetic inputs; the public SSR data uses
+a non-authoritative mode instead.
 
 Each page and its cursor commit atomically. Valid upserts are searchable
 before completion. Existing records are retained during an interrupted import;
 the visible partial index can contain old and newly observed metadata.
 `IndexStatus` exposes available row counts, unindexed/partial/complete
 coverage, last completed revision/time, checkpoint, and typed source failure
-or cooldown. If coverage is partial, an empty search is not evidence of
+or cooldown. Observational passes keep a distinct latest successful
+observation timestamp and a count of skipped individual listings. If coverage is partial, an empty search is not evidence of
 absence. Local reads require no attached source.
 
 - **Full**: observed keys are marked with the current generation. Absence is
@@ -73,6 +72,11 @@ absence. Local reads require no attached source.
   attempt can resume at the same cursor and revision. If an attempt must be
   abandoned, restart as a full refresh instead of applying a new delta over
   the incomplete dataset.
+- **Observational**: bounded reads of a mutable public listing may end with
+  no authoritative final totals. Committed data remains searchable, coverage
+  remains partial (including at end of the discovered listing), no
+  tombstones are allowed, and older entries are never pruned. Do not use
+  this mode's parser version as an upstream dataset revision.
 - **Failures**: transport timeout/unavailability and quota cooldown stop
   the bounded operation and keep committed pages. Calls before the persisted
   retry deadline perform no fetch; there is no automatic/background retry.
@@ -94,8 +98,6 @@ offline, incremental updates/removals, failed or cancelled imports, repeated
 cursors and quota backoff. No programme URL or broadcaster asset is in those
 fixtures.
 
-Before any production source work, obtain both a supported, authorized
-catalogue enumeration contract and a sanctioned media resolution path per
-PRP-1. The source's true station/programme/episode counts, gaps, rights and
-reference playback are still unknown. A synthetic coverage result is never
-evidence of real catalogue completeness; this draft does not close PRP-4.
+The [public pilot](ARCHIVE_PUBLIC.md) documents actual sampled programme
+pages and MP3 transport evidence, the unenumerated archive-wide remainder,
+and separate release limits. Full/authoritative coverage is not claimed.

@@ -22,12 +22,22 @@ internal data class SyncState(
     val completeAt: Instant? = null,
     val failure: SourceFailure? = null,
     val retryAt: Instant? = null,
-)
+    val checkpointScope: String? = null,
+    val skippedListings: Long = 0,
+    val lastObservedAt: Instant? = null,
+) {
+    val syncKey: String get() = namespace.syncKey(checkpointScope)
+}
+
+// An ArchiveNamespace cannot contain unit separators, so scoped bookkeeping can
+// share the table without colliding with data-source names or global progress.
+private fun ArchiveNamespace.syncKey(scope: String?): String =
+    if (scope == null) value else "$value\u001f$scope"
 
 internal class InvalidPage(val failure: SourceFailure) : Exception()
 
 internal class ArchiveDatabase(context: Context, name: String?) :
-    SQLiteOpenHelper(context.applicationContext, name, null, 1) {
+    SQLiteOpenHelper(context.applicationContext, name, null, 2) {
 
     override fun onConfigure(db: SQLiteDatabase) {
         db.setForeignKeyConstraintsEnabled(true)
@@ -102,7 +112,9 @@ internal class ArchiveDatabase(context: Context, name: String?) :
             CREATE TABLE archive_sync (
                 source TEXT PRIMARY KEY, generation INTEGER NOT NULL,
                 mode TEXT, revision TEXT, cursor TEXT, pages INTEGER NOT NULL,
-                complete_revision TEXT, complete_at INTEGER, failure TEXT, retry_at INTEGER
+                complete_revision TEXT, complete_at INTEGER, failure TEXT, retry_at INTEGER,
+                skipped_listings INTEGER NOT NULL DEFAULT 0,
+                last_observed_at INTEGER
             )
             """.trimIndent(),
         )
@@ -117,7 +129,9 @@ internal class ArchiveDatabase(context: Context, name: String?) :
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        error("No archive migration registered from $oldVersion to $newVersion")
+        check(oldVersion == 1 && newVersion == 2)
+        db.execSQL("ALTER TABLE archive_sync ADD COLUMN skipped_listings INTEGER NOT NULL DEFAULT 0")
+        db.execSQL("ALTER TABLE archive_sync ADD COLUMN last_observed_at INTEGER")
     }
 
     private inline fun <T> transaction(block: (SQLiteDatabase) -> T): T {
@@ -132,28 +146,43 @@ internal class ArchiveDatabase(context: Context, name: String?) :
         }
     }
 
-    fun begin(namespace: ArchiveNamespace, mode: RefreshMode, restart: Boolean, now: Instant): SyncState =
+    fun begin(
+        namespace: ArchiveNamespace,
+        mode: RefreshMode,
+        restart: Boolean,
+        now: Instant,
+        checkpointScope: String?,
+    ): SyncState =
         transaction { db ->
-            val state = db.syncState(namespace)
+            val state = db.syncState(namespace, checkpointScope)
             // A persisted quota/transport cooldown gates every mode, including an explicit restart.
             if (state.retryAt?.isAfter(now) == true) return@transaction state
+            if (mode == RefreshMode.OBSERVATIONAL) {
+                db.latestObservationField(namespace, "CASE WHEN failure='RATE_LIMITED' THEN retry_at END")
+                    ?.takeIf { it.isAfter(now) }
+                    ?.let { return@transaction state.copy(failure = SourceFailure.RATE_LIMITED, retryAt = it) }
+            }
             if (state.mode != null && !restart) {
                 require(state.mode == mode) { "Resume the same refresh mode or explicitly restart" }
                 return@transaction state
             }
-            require(!restart || state.mode == null || mode == RefreshMode.FULL) {
-                "Restart an interrupted generation as a full refresh"
-            }
+            require(!restart || state.mode == null ||
+                mode == RefreshMode.FULL || mode == RefreshMode.OBSERVATIONAL && state.mode == mode
+            ) { "Restart an interrupted generation with a fresh traversal" }
             require(mode != RefreshMode.INCREMENTAL || state.completeRevision != null) {
                 "Incremental refresh requires a completed full index"
             }
-            db.clearPending(namespace)
+            db.clearPending(state.syncKey)
             state.copy(
                 generation = state.generation + 1,
                 mode = mode,
                 revision = null,
                 cursor = null,
+                // This traversal cannot certify completeness even if an earlier adapter did.
+                completeRevision = state.completeRevision.takeUnless { mode == RefreshMode.OBSERVATIONAL },
+                completeAt = state.completeAt.takeUnless { mode == RefreshMode.OBSERVATIONAL },
                 pages = 0,
+                skippedListings = 0,
                 failure = null,
                 retryAt = null,
             ).also { db.writeState(it) }
@@ -161,7 +190,7 @@ internal class ArchiveDatabase(context: Context, name: String?) :
 
     fun reject(expected: SyncState, failure: SourceFailure, retryAt: Instant? = null) {
         transaction { db ->
-            if (db.syncState(expected.namespace) == expected) {
+            if (db.syncState(expected.namespace, expected.checkpointScope) == expected) {
                 db.writeState(expected.copy(failure = failure, retryAt = retryAt))
             }
         }
@@ -172,7 +201,7 @@ internal class ArchiveDatabase(context: Context, name: String?) :
         try {
             transaction { db ->
                 val source = expected.namespace
-                if (db.syncState(source) != expected) return@transaction null
+                if (db.syncState(source, expected.checkpointScope) != expected) return@transaction null
                 if (expected.revision != null && expected.revision != page.revision) {
                     throw InvalidPage(SourceFailure.REVISION_CHANGED)
                 }
@@ -181,7 +210,7 @@ internal class ArchiveDatabase(context: Context, name: String?) :
                         "archive_cursor",
                         null,
                         ContentValues().apply {
-                            put("source", source.value)
+                            put("source", expected.syncKey)
                             put("cursor", page.nextCursor)
                         },
                         SQLiteDatabase.CONFLICT_IGNORE,
@@ -192,17 +221,39 @@ internal class ArchiveDatabase(context: Context, name: String?) :
                 if (byKey.any { (_, entries) -> entries.any { it != entries.first() } }) {
                     throw InvalidPage(SourceFailure.INVALID_METADATA)
                 }
+                var scopedRowsChanged = false
                 for (entry in byKey.values.map { it.first() }.sortedBy { it.key.kind }) {
                     checkActive()
-                    if (entry.key in page.removals || db.hasPendingRemoval(entry.key)) {
+                    if (entry.key in page.removals ||
+                        expected.mode != RefreshMode.OBSERVATIONAL && db.hasPendingRemoval(entry.key)
+                    ) {
                         throw InvalidPage(SourceFailure.INVALID_METADATA)
                     }
                     val prior = db.versionedEntry(entry.key)
-                    if (prior?.first == expected.generation && prior.second != entry) {
-                        throw InvalidPage(SourceFailure.INVALID_METADATA)
+                    if (expected.mode == RefreshMode.OBSERVATIONAL) {
+                        // Scoped and directory passes may observe the same IDs. The
+                        // authoritative generation column is never used as a snapshot here.
+                        val observed = when (entry) {
+                            is Programme -> entry.copy(
+                                presenters = entry.presenters.ifEmpty { (prior?.second as? Programme)?.presenters.orEmpty() },
+                            )
+                            is Episode -> entry.copy(
+                                durationSeconds = entry.durationSeconds ?: (prior?.second as? Episode)?.durationSeconds,
+                            )
+                            else -> entry
+                        }
+                        if (prior?.second != observed) {
+                            db.upsert(observed, 0)
+                            scopedRowsChanged = scopedRowsChanged || expected.checkpointScope != null
+                        }
+                    } else {
+                        if (prior?.first == expected.generation && prior.second != entry) {
+                            throw InvalidPage(SourceFailure.INVALID_METADATA)
+                        }
+                        if (prior?.first != expected.generation) db.upsert(entry, expected.generation)
                     }
-                    if (prior?.first != expected.generation) db.upsert(entry, expected.generation)
                 }
+                if (scopedRowsChanged) db.invalidateSharedAuthority(source)
                 for (key in page.removals) {
                     checkActive()
                     if (db.versionedEntry(key)?.first == expected.generation) {
@@ -217,7 +268,13 @@ internal class ArchiveDatabase(context: Context, name: String?) :
                     )
                 }
 
-                val next = if (page.nextCursor == null) {
+                val next = if (page.nextCursor == null && expected.mode == RefreshMode.OBSERVATIONAL) {
+                    db.clearPending(expected.syncKey)
+                    expected.copy(
+                        mode = null, revision = null, cursor = null, pages = expected.pages + 1,
+                        failure = null, retryAt = null,
+                    )
+                } else if (page.nextCursor == null) {
                     val observedCounts = db.counts(source, expected.generation)
                     if (expected.mode == RefreshMode.FULL) {
                         db.delete(
@@ -243,7 +300,7 @@ internal class ArchiveDatabase(context: Context, name: String?) :
                     if (db.counts(source) != page.finalTotals ||
                         db.counts(source, expected.generation) != observedCounts
                     ) throw InvalidPage(SourceFailure.COVERAGE_MISMATCH)
-                    db.clearPending(source)
+                    db.clearPending(expected.syncKey)
                     expected.copy(
                         mode = null, revision = null, cursor = null, pages = expected.pages + 1,
                         completeRevision = page.revision, completeAt = now, failure = null, retryAt = null,
@@ -254,30 +311,37 @@ internal class ArchiveDatabase(context: Context, name: String?) :
                         failure = null, retryAt = null,
                     )
                 }
-                db.writeState(next)
+                val progressed = next.copy(
+                    skippedListings = next.skippedListings + if (page.skippedListing) 1 else 0,
+                    lastObservedAt = if (expected.mode == RefreshMode.OBSERVATIONAL && !page.skippedListing) {
+                        maxOf(next.lastObservedAt ?: now, now)
+                    } else next.lastObservedAt,
+                )
+                db.writeState(progressed)
                 checkActive()
-                next
+                progressed
             }
         } catch (_: SQLiteConstraintException) {
             throw InvalidPage(SourceFailure.INVALID_METADATA)
         }
 
-    fun status(namespace: ArchiveNamespace): IndexStatus {
+    fun status(namespace: ArchiveNamespace, checkpointScope: String? = null): IndexStatus {
         val db = readableDatabase
         // A read transaction keeps coverage and counts from different commits from mixing.
         db.beginTransactionNonExclusive()
         try {
-            val state = db.syncState(namespace)
+            val state = db.syncState(namespace, checkpointScope)
             val counts = db.counts(namespace)
             val coverage = when {
                 state.mode == null && state.completeRevision != null -> IndexCoverage.COMPLETE
                 state.pages > 0 || !counts.isEmpty || state.completeRevision != null -> IndexCoverage.PARTIAL
                 else -> IndexCoverage.UNINDEXED
             }
+            val mostRecent = if (checkpointScope == null) db.latestObservationField(namespace, "last_observed_at") else state.lastObservedAt
             db.setTransactionSuccessful()
             return IndexStatus(
                 namespace, coverage, counts, state.pages, state.cursor,
-                state.completeRevision, state.completeAt, state.failure, state.retryAt,
+                state.completeRevision, state.completeAt, state.failure, state.retryAt, state.skippedListings, mostRecent,
             )
         } finally {
             db.endTransaction()
@@ -304,10 +368,10 @@ internal class ArchiveDatabase(context: Context, name: String?) :
         ).use(::readEntries)
     }
 
-    private fun SQLiteDatabase.syncState(namespace: ArchiveNamespace): SyncState = query(
-        "archive_sync", null, "source=?", arrayOf(namespace.value), null, null, null,
+    private fun SQLiteDatabase.syncState(namespace: ArchiveNamespace, scope: String?): SyncState = query(
+        "archive_sync", null, "source=?", arrayOf(namespace.syncKey(scope)), null, null, null,
     ).use { rows ->
-        if (!rows.moveToFirst()) SyncState(namespace) else SyncState(
+        if (!rows.moveToFirst()) SyncState(namespace, checkpointScope = scope) else SyncState(
             namespace = namespace,
             generation = rows.number("generation")!!,
             mode = rows.text("mode")?.let(RefreshMode::valueOf),
@@ -318,12 +382,15 @@ internal class ArchiveDatabase(context: Context, name: String?) :
             completeAt = rows.number("complete_at")?.let(Instant::ofEpochMilli),
             failure = rows.text("failure")?.let(SourceFailure::valueOf),
             retryAt = rows.number("retry_at")?.let(Instant::ofEpochMilli),
+            checkpointScope = scope,
+            skippedListings = rows.number("skipped_listings")!!,
+            lastObservedAt = rows.number("last_observed_at")?.let(Instant::ofEpochMilli),
         )
     }
 
     private fun SQLiteDatabase.writeState(state: SyncState) {
         replaceOrThrow("archive_sync", null, ContentValues().apply {
-            put("source", state.namespace.value)
+            put("source", state.syncKey)
             put("generation", state.generation)
             put("mode", state.mode?.name)
             put("revision", state.revision)
@@ -333,12 +400,38 @@ internal class ArchiveDatabase(context: Context, name: String?) :
             put("complete_at", state.completeAt?.toEpochMilli())
             put("failure", state.failure?.name)
             put("retry_at", state.retryAt?.toEpochMilli())
+            put("skipped_listings", state.skippedListings)
+            put("last_observed_at", state.lastObservedAt?.toEpochMilli())
         })
     }
 
-    private fun SQLiteDatabase.clearPending(source: ArchiveNamespace) {
+    private fun SQLiteDatabase.invalidateSharedAuthority(namespace: ArchiveNamespace) {
+        val root = syncState(namespace, null)
+        if (root.mode == RefreshMode.OBSERVATIONAL) return
+        if (root.mode == null && root.completeRevision == null) return
+        // Preserve indexed rows, but an authoritative traversal/snapshot of
+        // this same data can no longer certify them. A concurrent fetch will
+        // fail its transaction's expected-state check.
+        clearPending(root.syncKey)
+        writeState(root.copy(
+            mode = null, revision = null, cursor = null,
+            completeRevision = null, completeAt = null, failure = SourceFailure.REVISION_CHANGED,
+        ))
+    }
+
+    private fun SQLiteDatabase.latestObservationField(namespace: ArchiveNamespace, expression: String): Instant? {
+        val prefix = "${namespace.value}\u001f"
+        return rawQuery(
+            "SELECT MAX($expression) FROM archive_sync WHERE source=? OR substr(source, 1, length(?)) = ?",
+            arrayOf(namespace.value, prefix, prefix),
+        ).use { rows ->
+            if (rows.moveToFirst() && !rows.isNull(0)) Instant.ofEpochMilli(rows.getLong(0)) else null
+        }
+    }
+
+    private fun SQLiteDatabase.clearPending(syncKey: String) {
         for (table in listOf("archive_cursor", "archive_pending_removal")) {
-            delete(table, "source=?", arrayOf(source.value))
+            delete(table, "source=?", arrayOf(syncKey))
         }
     }
 

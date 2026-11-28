@@ -1,5 +1,11 @@
 # Polish Radio archive: what can PRPlus index and play?
 
+**Public-only follow-up, 2026-11-28:** the [PRP-4 evidence and pilot](../ARCHIVE_PUBLIC.md)
+verifies both references' current listing-to-MP3 paths and sampled HTTP
+HEAD/range behavior. The original findings below are the historical research
+baseline, not a claim that those paths are still unverified. The website
+does not establish an exhaustive inventory or public distribution rights.
+
 **Research decision, 2026-11-28: no-go for production archive access.** Both reference programmes have identifiable episode records on Polish Radio's own sites. They share a navigable catalogue **presentation** on `www.polskieradio.pl`. We did not establish a single authoritative catalogue underneath it, an authorized archive-wide enumeration interface, or a reusable media URL for either programme. No sample was verified playable or seekable in PRPlus. This is not evidence that the broadcaster's own player is broken.
 
 The immediate next steps are a neutral Android scaffold (#2) and deterministic Android CI (#3), not a scraper or a backend. See [what would change this decision](#what-would-change-this-decision).

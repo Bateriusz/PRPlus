@@ -2,15 +2,21 @@ package pl.prplus.archive.catalog
 
 import java.time.Instant
 
-enum class RefreshMode { FULL, INCREMENTAL }
+enum class RefreshMode {
+    FULL, INCREMENTAL,
+
+    /** A public listing without a consistent snapshot or trustworthy deletion contract. */
+    OBSERVATIONAL,
+}
 
 /** The root cursor is null. For a delta, revisionAfter is the last complete revision. */
 data class ArchiveRequest(val cursor: String?, val revisionAfter: String?)
 
 sealed interface ArchiveReply {
     /**
-     * The revision cannot change during traversal. A final page must have exact
-     * post-sync totals. A source must establish that contract before integration.
+     * A revision cannot change during traversal. FULL and INCREMENTAL require exact
+     * post-sync totals on the final page. OBSERVATIONAL supplies only a parser/plan
+     * version; it never claims exact source totals or supplies deletions.
      */
     data class Page(
         val revision: String,
@@ -18,13 +24,20 @@ sealed interface ArchiveReply {
         val nextCursor: String?,
         val finalTotals: ArchiveCounts? = null,
         val removals: Set<EntryKey> = emptySet(),
+        val skippedListing: Boolean = false,
     ) : ArchiveReply
 
     data class Rejected(val failure: SourceFailure, val retryNotBefore: Instant? = null) : ArchiveReply
 }
 
-/** No live adapter is provided. Implementations must be cancellation-cooperative. */
+/** Implementations must be cancellation-cooperative. */
 interface ArchiveSource {
     val namespace: ArchiveNamespace
     suspend fun fetch(request: ArchiveRequest): ArchiveReply
+}
+
+
+// A named public observation must not replace the ordinary directory checkpoint.
+internal interface ScopedObservation : ArchiveSource {
+    val checkpointScope: String
 }
