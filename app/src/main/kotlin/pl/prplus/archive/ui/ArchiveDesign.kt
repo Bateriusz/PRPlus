@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
@@ -268,10 +269,17 @@ internal fun ArchiveArtwork(title: String, modifier: Modifier = Modifier, showMo
 }
 
 @Composable
-internal fun StationChips(stations: List<ArchiveRow>, active: String? = null, catalogue: Boolean = false, select: (ArchiveRow?) -> Unit) {
+internal fun StationChips(
+    stations: List<ArchiveRow>,
+    scroll: LazyListState,
+    active: String? = null,
+    catalogue: Boolean = false,
+    select: (ArchiveRow?) -> Unit,
+) {
     if (stations.isEmpty()) return
     LazyRow(
         Modifier.fillMaxWidth().testTag("archive-station-chips"),
+        state = scroll,
         contentPadding = PaddingValues(horizontal = 18.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -337,7 +345,7 @@ internal fun FeaturedEpisode(
 internal data class ShelfTile(val id: String, val title: String, val artTitle: String, val note: String?, val open: () -> Unit)
 
 @Composable
-internal fun ArtworkShelf(title: String, tag: String, tiles: List<ShelfTile>) {
+internal fun ArtworkShelf(title: String, tag: String, scroll: LazyListState, tiles: List<ShelfTile>) {
     if (tiles.isEmpty()) return
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(title, Modifier.padding(horizontal = 18.dp).semantics { heading() }, style = MaterialTheme.typography.titleLarge)
@@ -345,6 +353,7 @@ internal fun ArtworkShelf(title: String, tag: String, tiles: List<ShelfTile>) {
             val width = (maxWidth * .43f).coerceIn(118.dp, 180.dp)
             LazyRow(
                 modifier = Modifier.fillMaxWidth().testTag("shelf:$tag"),
+                state = scroll,
                 contentPadding = PaddingValues(horizontal = 18.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {

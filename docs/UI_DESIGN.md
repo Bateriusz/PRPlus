@@ -22,6 +22,8 @@ screenshots are not included here; runtime screenshots are for owner comparison.
   shelves are still pending without moving a restored catalogue row. Touch,
   wheel, keyboard and accessible scroll take ownership over a delayed restore. Separate 64-entry budgets limit
   retained route/page scroll positions and nonzero catalogue page offsets.
+  Artwork and station rails save their horizontal viewports alongside the
+  route, independent of whether the vertical list has currently laid them out.
 - Search opens from the top bar regardless of station; its rounded input
   uses the Android IME search action. Search, import and settings overlay the
   current tab. Those overlays hide the tabs and their nested routes keep the
@@ -70,7 +72,7 @@ Seeking remains in the full player when available, with the same range policy.
 The pinned Android emulator scenario uses synthetic catalogue records, original
 generated waveform artwork, and the existing loopback original MP3. The Android
 instrumentation artifact retains existing screenshots and the named redesign
-screenshots for home with an active selection, catalogue, initial search,
+screenshots for home with an active selection, catalogue, its restored swiped viewport, initial search,
 search results, programme, favourites, history, full player, partial catalogue,
 and light appearance. The device tests cover actual screen swipes, system Back,
 tap targets and navigation/IME bounds, including the pinned emulator's navigation

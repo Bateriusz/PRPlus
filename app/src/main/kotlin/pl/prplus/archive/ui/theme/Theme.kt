@@ -7,6 +7,7 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
+import androidx.core.content.edit
 
 internal enum class Appearance {
     SYSTEM, DARK, LIGHT;
@@ -29,7 +30,7 @@ internal fun legacyNavigationBackground(dark: Boolean) = if (dark) DARK_SURFACE_
 internal class AppearanceSettings(context: Context) {
     private val store = context.applicationContext.getSharedPreferences("prplus-appearance", Context.MODE_PRIVATE)
     fun read(): Appearance = Appearance.entries.firstOrNull { it.name == store.getString("mode", null) } ?: Appearance.DARK
-    fun set(mode: Appearance) { store.edit().putString("mode", mode.name).apply() }
+    fun set(mode: Appearance) { store.edit { putString("mode", mode.name) } }
 }
 
 internal val SignalRed = Color(0xFFED1C24)

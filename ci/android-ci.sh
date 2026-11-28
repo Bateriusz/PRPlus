@@ -168,7 +168,7 @@ phase=ui-evidence
 mkdir -p "$root/ui-screenshots"
 missing=0
 for image in home link-preview programme-complete player mini-player \
-    redesign-home-active redesign-catalogue redesign-search-initial redesign-search-results \
+    redesign-home-active redesign-catalogue redesign-catalogue-restored redesign-search-initial redesign-search-results \
     redesign-programme redesign-favourites redesign-history redesign-full-player redesign-partial redesign-light; do
     output="$root/ui-screenshots/$image.png"
     if timeout 10s "${adb[@]}" exec-out run-as pl.prplus.archive cat "files/prplus-ui-$image.png" \

@@ -99,7 +99,11 @@ class ArchiveRedesignUiTest {
             ui.onNodeWithTag("tile:prp-08").assertIsNotDisplayed()
             saveUiScreenshot("redesign-catalogue")
             repeat(4) { ui.onNodeWithTag("shelf:catalogue").performTouchInput { swipeLeft() } }
-            ui.onNodeWithTag("tile:prp-08").assertIsDisplayed().performClick()
+            val lateTile = ui.onNodeWithTag("tile:prp-08").assertIsDisplayed()
+            val before = catalogueRailPosition()
+            val leftBefore = lateTile.fetchSemanticsNode().boundsInRoot.left
+            assertTrue("The real swipes must move the shelf away from its start: $before", before > 1f)
+            lateTile.performClick()
             show("Nocne studio 08")
             saveUiScreenshot("redesign-programme")
             tapChecked(activity, "archive-tab-home")
@@ -107,7 +111,10 @@ class ArchiveRedesignUiTest {
             tapChecked(activity, "archive-tab-catalogue")
             show("Nocne studio 08") // Catalogue retains its independent detail stack.
             pressBack()
-            ui.onNodeWithTag("tile:prp-08").assertIsDisplayed() // Real horizontal scroll is preserved as well.
+            assertCatalogueViewport(before, leftBefore)
+            saveUiScreenshot("redesign-catalogue-restored")
+            activity.recreate()
+            assertCatalogueViewport(before, leftBefore)
             ui.onNodeWithTag("station-chip:trzecia").performClick()
             ui.onNodeWithTag("station-chip:trzecia").assertIsSelected()
             tapChecked(activity, "archive-search")
@@ -270,6 +277,21 @@ class ArchiveRedesignUiTest {
             } finally { onMain { control.release() } }
         }
     }
+
+    private fun assertCatalogueViewport(expectedScroll: Float, expectedLeft: Float) {
+        // A route can switch before its async catalogue read finishes. Await
+        // the mounted shelf only; never scroll it to find the restored card.
+        ui.waitUntil(8_000) {
+            ui.onAllNodesWithTag("shelf:catalogue").fetchSemanticsNodes().any { it.boundsInRoot.height > 0f }
+        }
+        val after = catalogueRailPosition()
+        assertEquals("Catalogue must restore the previously swiped horizontal viewport", expectedScroll, after, .02f)
+        val leftAfter = ui.onNodeWithTag("tile:prp-08").assertIsDisplayed().fetchSemanticsNode().boundsInRoot.left
+        assertEquals("The same late card must retain its measured left edge", expectedLeft, leftAfter, 2f)
+    }
+
+    private fun catalogueRailPosition(): Float =
+        ui.onNodeWithTag("shelf:catalogue").fetchSemanticsNode().config[SemanticsProperties.HorizontalScrollAxisRange].value()
 
     private fun miniProgress(): ProgressBarRangeInfo? =
         ui.onAllNodesWithTag("archive-mini-progress").fetchSemanticsNodes().singleOrNull()

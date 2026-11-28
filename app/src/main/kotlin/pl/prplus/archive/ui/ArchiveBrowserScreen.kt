@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
@@ -42,6 +43,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -182,6 +184,21 @@ internal fun ArchiveBrowserScreen(
             while (recentScrollKeys.size > 64) holder.removeState(recentScrollKeys.removeAt(0))
         }
         holder.SaveableStateProvider(scrollKey) {
+            // Horizontal viewports belong to the retained route, not to a
+            // virtualized vertical item's shorter composition lifetime.
+            val rails = when (state.route) {
+                ArchiveRoute.Home -> mapOf(
+                    "chips" to rememberLazyListState(),
+                    "resume" to rememberLazyListState(),
+                    "recent" to rememberLazyListState(),
+                    "favourites" to rememberLazyListState(),
+                )
+                ArchiveRoute.Catalogue -> mapOf(
+                    "chips" to rememberLazyListState(),
+                    "catalogue" to key(state.catalogStation) { rememberLazyListState() },
+                )
+                else -> emptyMap()
+            }
             val layout = ArchiveListSlots().apply {
                 item("top-space") { Column(Modifier.padding(top = 2.dp)) {} }
                 if (state.route == ArchiveRoute.Home) {
@@ -197,7 +214,7 @@ internal fun ArchiveBrowserScreen(
                         }
                     }
                     if (state.rows.isNotEmpty()) item("home-station-chips") {
-                        StationChips(state.rows) { station -> station?.let(model::open) }
+                        StationChips(state.rows, rails.getValue("chips")) { station -> station?.let(model::open) }
                     }
                     state.shelves.featured?.let { row ->
                         item("featured") {
@@ -223,7 +240,7 @@ internal fun ArchiveBrowserScreen(
                     }
                     if (state.shelves.continued.isNotEmpty()) item("home-resume") {
                         ArtworkShelf(
-                            stringResource(R.string.archive_continue_listening), "resume",
+                            stringResource(R.string.archive_continue_listening), "resume", rails.getValue("resume"),
                             state.shelves.continued.mapNotNull { personal ->
                                 personal.linked?.let { row ->
                                     row.tile(model, personal.history?.let { formatDuration(it.positionMs / 1000) })
@@ -233,7 +250,7 @@ internal fun ArchiveBrowserScreen(
                     }
                     if (state.shelves.recent.isNotEmpty()) item("home-recent") {
                         ArtworkShelf(
-                            stringResource(R.string.archive_recent_broadcasts), "recent",
+                            stringResource(R.string.archive_recent_broadcasts), "recent", rails.getValue("recent"),
                             state.shelves.recent.map { row ->
                                 row.tile(model, (row.entry as Episode).broadcastTime?.local?.let(::formatLocal))
                             },
@@ -241,7 +258,7 @@ internal fun ArchiveBrowserScreen(
                     }
                     if (state.shelves.favourites.isNotEmpty()) item("home-favourites") {
                         ArtworkShelf(
-                            stringResource(R.string.library_favourites), "favourites",
+                            stringResource(R.string.library_favourites), "favourites", rails.getValue("favourites"),
                             state.shelves.favourites.map { personal ->
                                 ShelfTile(personal.id.sourceKey, personal.title, personal.title, personal.linked?.station) {
                                     val row = personal.linked
@@ -254,10 +271,13 @@ internal fun ArchiveBrowserScreen(
                 if (state.route == ArchiveRoute.Catalogue) {
                     item("catalogue-intro") { Body { Section(stringResource(R.string.archive_catalogue_intro)) } }
                     item("catalogue-chip-row") {
-                        StationChips(state.rows, state.catalogStation, catalogue = true) { station -> model.chooseStation(station?.key?.id?.sourceKey) }
+                        StationChips(state.rows, rails.getValue("chips"), state.catalogStation, catalogue = true) { station -> model.chooseStation(station?.key?.id?.sourceKey) }
                     }
                     if (state.shelves.programmes.isNotEmpty()) item("catalogue-sample") {
-                        ArtworkShelf(stringResource(R.string.archive_catalogue_samples), "catalogue", state.shelves.programmes.map { it.tile(model, it.station) })
+                        ArtworkShelf(
+                            stringResource(R.string.archive_catalogue_samples), "catalogue", rails.getValue("catalogue"),
+                            state.shelves.programmes.map { it.tile(model, it.station) },
+                        )
                     }
                 }
                 if (state.route == ArchiveRoute.Search) {

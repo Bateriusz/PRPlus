@@ -8,7 +8,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 internal fun saveUiScreenshot(name: String) {
     require(name in setOf(
         "home", "link-preview", "programme-complete", "player", "mini-player",
-        "redesign-home-active", "redesign-catalogue", "redesign-search-initial", "redesign-search-results",
+        "redesign-home-active", "redesign-catalogue", "redesign-catalogue-restored", "redesign-search-initial", "redesign-search-results",
         "redesign-programme", "redesign-favourites", "redesign-history", "redesign-full-player", "redesign-partial", "redesign-light",
     ))
     val instrumentation = InstrumentationRegistry.getInstrumentation()
