@@ -18,6 +18,8 @@ import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import pl.prplus.archive.catalog.ArchiveId
+import pl.prplus.archive.catalog.PublicRadioArchive
 import pl.prplus.archive.library.ResumeNotice
 
 internal data class PlayerPanelRequest(val revision: Int = 0, val show: Boolean = false)
@@ -29,6 +31,7 @@ internal data class ArchivePlayerState(
     val episodeId: String? = null,
     val title: String = "",
     val programme: String = "",
+    val programmeId: ArchiveId? = null,
     val station: String = "",
     val positionMs: Long = 0,
     val durationMs: Long? = null,
@@ -183,6 +186,8 @@ internal class ArchivePlayerController(context: Context) {
             episodeId = item?.mediaId,
             title = player.mediaMetadata.title?.toString().orEmpty(),
             programme = player.mediaMetadata.artist?.toString().orEmpty(),
+            programmeId = item?.mediaMetadata?.extras?.getString(COVER_PROGRAMME_KEY)
+                ?.let { runCatching { ArchiveId(PublicRadioArchive.NAMESPACE, it) }.getOrNull() },
             station = player.mediaMetadata.albumTitle?.toString().orEmpty(),
             positionMs = player.currentPosition.coerceAtLeast(0),
             durationMs = duration,

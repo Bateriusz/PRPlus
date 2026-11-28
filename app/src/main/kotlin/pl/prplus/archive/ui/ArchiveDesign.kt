@@ -2,7 +2,6 @@ package pl.prplus.archive.ui
 
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -15,7 +14,6 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.only
@@ -57,11 +55,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalTextToolbar
@@ -69,7 +63,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -78,6 +71,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import pl.prplus.archive.R
+import pl.prplus.archive.catalog.ArchiveId
 import pl.prplus.archive.catalog.Episode
 import pl.prplus.archive.ui.theme.Appearance
 import pl.prplus.archive.ui.theme.SignalRed
@@ -253,47 +247,6 @@ internal fun AppearanceCard(mode: Appearance, set: (Appearance) -> Unit) {
     }
 }
 
-private val coverPalettes = listOf(
-    Color(0xFF482938) to Color(0xFF883C55),
-    Color(0xFF24374F) to Color(0xFF3D6285),
-    Color(0xFF193C41) to Color(0xFF2E726B),
-    Color(0xFF482A1E) to Color(0xFF835A2D),
-    Color(0xFF34304C) to Color(0xFF695278),
-    Color(0xFF343A24) to Color(0xFF646D3A),
-)
-
-/** Original on-device artwork. It does not resolve or inspect provenance as a URL. */
-@Composable
-internal fun ArchiveArtwork(title: String, modifier: Modifier = Modifier, showMonogram: Boolean = true) {
-    val (dark, colour) = coverPalettes[(title.hashCode() and Int.MAX_VALUE) % coverPalettes.size]
-    val initial = title.firstOrNull(Char::isLetterOrDigit)?.uppercaseChar()?.toString()
-    Box(
-        modifier.aspectRatio(1f).clip(RoundedCornerShape(14.dp)).background(Brush.linearGradient(listOf(colour, dark))),
-        contentAlignment = Alignment.Center,
-    ) {
-        Canvas(Modifier.matchParentSize()) {
-            val d = size.minDimension
-            val outer = Offset(d * .78f, d * .22f)
-            for (radius in listOf(.22f, .31f, .40f)) {
-                drawCircle(Color.White.copy(alpha = .15f), d * radius, outer, style = Stroke(d * .009f))
-            }
-            val bass = listOf(.12f, .21f, .32f, .25f, .40f, .27f, .19f, .12f)
-            for ((i, amplitude) in bass.withIndex()) {
-                val x = d * (.10f + i * .105f)
-                drawLine(Color.White.copy(alpha = .15f), Offset(x, d * .89f), Offset(x, d * (.89f - amplitude)),
-                    d * .028f, cap = StrokeCap.Round)
-            }
-        }
-        if (showMonogram && initial != null) Text(
-            initial, color = Color.White,
-            style = MaterialTheme.typography.displaySmall,
-            fontWeight = FontWeight.Bold,
-            maxLines = 1,
-            modifier = Modifier.clearAndSetSemantics {},
-        )
-    }
-}
-
 @Composable
 internal fun StationChips(
     stations: List<ArchiveRow>,
@@ -339,7 +292,7 @@ internal fun FeaturedEpisode(
     ) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                ArchiveArtwork(row.programme ?: episode.title, Modifier.weight(.36f))
+                ArchiveArtwork(row.programme ?: episode.title, Modifier.weight(.36f), episode.programme)
                 Column(Modifier.weight(.64f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(stringResource(if (resumed) R.string.archive_continue_listening else R.string.archive_featured),
                         color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
@@ -368,7 +321,10 @@ internal fun FeaturedEpisode(
     }
 }
 
-internal data class ShelfTile(val id: String, val title: String, val artTitle: String, val note: String?, val open: () -> Unit)
+internal data class ShelfTile(
+    val id: String, val title: String, val artTitle: String, val note: String?, val programme: ArchiveId?,
+    val open: () -> Unit,
+)
 
 @Composable
 internal fun ArtworkShelf(title: String, tag: String, scroll: LazyListState, tiles: List<ShelfTile>) {
@@ -391,7 +347,7 @@ internal fun ArtworkShelf(title: String, tag: String, scroll: LazyListState, til
                             .clickable(onClick = tile.open, role = Role.Button).testTag("tile:${tile.id}").padding(8.dp),
                         verticalArrangement = Arrangement.spacedBy(5.dp),
                     ) {
-                        ArchiveArtwork(tile.artTitle, Modifier.fillMaxWidth())
+                        ArchiveArtwork(tile.artTitle, Modifier.fillMaxWidth(), tile.programme)
                         Text(tile.title, style = MaterialTheme.typography.titleSmall,
                             maxLines = 2, overflow = TextOverflow.Ellipsis)
                         tile.note?.let { note -> Text(note, style = MaterialTheme.typography.bodySmall,

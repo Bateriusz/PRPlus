@@ -102,6 +102,11 @@ cannot substitute for the service's final recorder flush and release. Fixture
 controllers own and release the Media3 future even if connection acquisition
 times out; a replacement fixture cannot overwrite another owner's configuration.
 
+The [programme cover checks](ARTWORK.md#verification) use production-drawn
+original vectors, synthetic index rows and the existing local MP3 fixture.
+The required captures are saved only after the target on-screen cover has
+the expected pixels; no external image or image cache is involved.
+
 Do not require production endpoints, private credentials or copyrighted audio for deterministic tests.
 
 ## Failure diagnostics and review

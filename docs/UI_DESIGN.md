@@ -5,6 +5,8 @@ brief uses the owner's described information hierarchy (rounded charcoal home,
 artwork shelves, a global search screen and a persistent player strip). The
 graphics, assets, wordmark and copy are PRPlus's own. The owner's reference
 screenshots are not included here; runtime screenshots are for owner comparison.
+[PRP-11](ARTWORK.md) adds original, offline programme covers shared by the
+browse and playback surfaces; it does not import artwork from the broadcaster.
 
 ## Navigation and layout
 

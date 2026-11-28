@@ -1,0 +1,157 @@
+package pl.prplus.archive.ui
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+import pl.prplus.archive.catalog.ArchiveId
+
+/** Original, decorative PRPlus artwork. It has no I/O and needs no downloaded assets. */
+@Composable
+internal fun ArchiveArtwork(title: String, modifier: Modifier = Modifier, programme: ArchiveId? = null) {
+    val design = remember(programme, title) { programmeCoverDesign(programme, title) }
+    val identity = programme?.let { Modifier.testTag(programmeCoverTag(it)) } ?: Modifier
+    Box(modifier.aspectRatio(1f).clip(RoundedCornerShape(14.dp))) {
+        Canvas(Modifier.matchParentSize().then(identity)) {
+            scale(size.width / 100f, size.height / 100f, pivot = Offset.Zero) {
+                when (design.motif) {
+                    CoverMotif.VINYL_PICK -> vinylPick()
+                    CoverMotif.DUB_ECHO -> dubEcho()
+                    else -> genericCover(design)
+                }
+            }
+        }
+    }
+}
+
+internal fun programmeCoverTag(programme: ArchiveId) = "programme-cover:${programme.namespace.value}:${programme.sourceKey}"
+
+private val square = Size(100f, 100f)
+private val pickGold = Color(0xFFFFCD78)
+private val redLine = Color(0xFFF07863)
+private val record = Color(0xFF272033)
+private val dubMint = Color(0xFF66DEBD)
+private val dubYellow = Color(0xFFE4DB76)
+private val dubBlack = Color(0xFF142E2E)
+
+private val pickSilhouette = Path().apply {
+    moveTo(49f, 28f)
+    cubicTo(61f, 23f, 84f, 26f, 88f, 39f)
+    cubicTo(92f, 52f, 76f, 76f, 64f, 82f)
+    cubicTo(55f, 86f, 46f, 74f, 41f, 64f)
+    cubicTo(34f, 52f, 34f, 34f, 49f, 28f)
+    close()
+}
+
+private val pickPulse = Path().apply {
+    moveTo(46f, 54f)
+    lineTo(54f, 54f)
+    lineTo(59f, 42f)
+    lineTo(66f, 65f)
+    lineTo(71f, 53f)
+    lineTo(80f, 53f)
+}
+
+private val vinylAccent = Path().apply {
+    moveTo(0f, 72f)
+    lineTo(100f, 21f)
+    lineTo(100f, 36f)
+    lineTo(0f, 88f)
+    close()
+}
+
+private fun DrawScope.vinylPick() {
+    drawRect(Brush.linearGradient(listOf(Color(0xFF552844), Color(0xFF1B1829)), Offset.Zero, Offset(100f, 100f)), size = square)
+    drawPath(vinylAccent, redLine)
+    val centre = Offset(38f, 49f)
+    drawCircle(record, 34f, centre)
+    drawCircle(Color(0xFFB3656E), 32.5f, centre, style = Stroke(1.4f))
+    for (radius in listOf(26f, 21f, 16f)) {
+        drawArc(Color(0xFF8A5867), -68f, 298f, useCenter = false,
+            topLeft = centre - Offset(radius, radius), size = Size(radius * 2f, radius * 2f), style = Stroke(1.35f))
+    }
+    drawCircle(redLine, 9f, centre)
+    drawCircle(record, 3.4f, centre)
+    drawPath(pickSilhouette, Color(0xFF161624), alpha = .70f, style = Stroke(4.8f))
+    drawPath(pickSilhouette, pickGold)
+    drawPath(pickPulse, record, style = Stroke(3.5f, cap = StrokeCap.Round))
+    drawLine(redLine, Offset(11f, 90f), Offset(29f, 90f), 2f, StrokeCap.Round)
+}
+
+private fun DrawScope.dubEcho() {
+    drawRect(Brush.linearGradient(listOf(Color(0xFF316259), dubBlack), Offset.Zero, Offset(100f, 100f)), size = square)
+    drawLine(Color(0xFF3C8074), Offset(-4f, 83f), Offset(101f, 19f), 16f)
+    val centre = Offset(42f, 51f)
+    drawCircle(dubBlack, 35f, centre)
+    drawCircle(dubMint, 31f, centre, style = Stroke(7f))
+    drawCircle(Color(0xFF478F83), 20f, centre, style = Stroke(2f))
+    drawArc(dubYellow, -35f, 234f, useCenter = false, topLeft = Offset(25f, 34f),
+        size = Size(34f, 34f), style = Stroke(3.9f, cap = StrokeCap.Round))
+    drawCircle(dubYellow, 8.6f, centre)
+    drawCircle(dubBlack, 2.8f, centre)
+    for ((x, radius) in listOf(72f to 4.9f, 82f to 3.7f, 91f to 2.6f)) {
+        drawCircle(dubYellow, radius, Offset(x, 27f))
+    }
+    for (index in 0..2) {
+        drawLine(dubMint, Offset(62f + index * 3, 81f + index * 4), Offset(90f, 81f + index * 4),
+            1.65f, StrokeCap.Round)
+    }
+}
+
+private data class Palette(val night: Color, val middle: Color, val accent: Color, val light: Color)
+
+private val palettes = listOf(
+    Palette(Color(0xFF192633), Color(0xFF335368), Color(0xFF82D3D8), Color(0xFFDFEFEC)),
+    Palette(Color(0xFF302038), Color(0xFF634065), Color(0xFFDBA0CD), Color(0xFFF8DDCA)),
+    Palette(Color(0xFF243333), Color(0xFF506145), Color(0xFFB4CF8D), Color(0xFFECE8BD)),
+    Palette(Color(0xFF38272B), Color(0xFF7D4C46), Color(0xFFF2A379), Color(0xFFFFDEB1)),
+    Palette(Color(0xFF202742), Color(0xFF494984), Color(0xFFA8AFE9), Color(0xFFE5DDF3)),
+    Palette(Color(0xFF322B22), Color(0xFF6B5A37), Color(0xFFE2BF72), Color(0xFFFFEAD0)),
+)
+
+private fun DrawScope.genericCover(design: ProgrammeCoverDesign) {
+    val (night, middle, accent, light) = palettes[design.palette]
+    drawRect(Brush.linearGradient(listOf(middle, night), Offset.Zero, Offset(100f, 100f)), size = square)
+    scale(if (design.mirrored) -1f else 1f, 1f, Offset(50f, 50f)) {
+        when (design.motif) {
+            CoverMotif.SIGNAL -> {
+                for (i in 0..4) {
+                    val x = 24f + i * 13f
+                    val y = listOf(10f, 19f, 28f, 21f, 12f)[i]
+                    drawLine(accent, Offset(x, 49f - y), Offset(x, 49f + y), 7f, StrokeCap.Round)
+                }
+                drawCircle(light, 3f, Offset(77f, 26f))
+            }
+            CoverMotif.ORBIT -> {
+                drawCircle(night, 33f, Offset(48f, 50f))
+                drawCircle(accent, 26f, Offset(48f, 50f), style = Stroke(4.7f))
+                drawLine(light, Offset(23f, 67f), Offset(76f, 34f), 4f, StrokeCap.Round)
+                drawCircle(light, 8f, Offset(66f, 40f))
+            }
+            CoverMotif.CROSSING -> {
+                drawLine(accent, Offset(22f, 69f), Offset(67f, 24f), 15f, StrokeCap.Round)
+                drawLine(middle, Offset(36f, 76f), Offset(81f, 31f), 16f, StrokeCap.Round)
+                drawLine(light, Offset(36f, 76f), Offset(81f, 31f), 8f, StrokeCap.Round)
+                drawCircle(accent, 4f, Offset(69f, 72f))
+            }
+            else -> Unit // the two special covers never select a generic palette
+        }
+        drawLine(accent, Offset(12f, 90f), Offset(24f, 90f), 1.8f, StrokeCap.Round)
+        drawCircle(light, 1.6f, Offset(86f, 12f))
+    }
+}
