@@ -22,6 +22,7 @@ The scaffold uses Kotlin, Jetpack Compose, Material 3 and Gradle Kotlin DSL. Med
 
 - [Requirements](docs/REQUIREMENTS.md)
 - [Architecture](docs/ARCHITECTURE.md)
+- [Offline archive data contract](docs/ARCHIVE_OFFLINE.md)
 - [Roadmap and backlog](docs/ROADMAP.md)
 - [Testing and CI](docs/TESTING.md)
 - [Contributor and agent instructions](AGENTS.md)

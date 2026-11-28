@@ -1,6 +1,6 @@
 # Architecture — initial direction
 
-The initial scaffold implements only a Compose launcher screen and theme. The following components are proposals, not claims of implemented code. See the [PRP-1 source decision](research/polish-radio-archive.md) and [pinned Android setup](ANDROID_SETUP.md).
+The launcher remains a Compose scaffold; the [offline catalogue substrate](ARCHIVE_OFFLINE.md) defines metadata storage and search. Live access, playback, and a real browsing UI below are still proposals, not implemented behavior. See the [PRP-1 source decision](research/polish-radio-archive.md) and [pinned Android setup](ANDROID_SETUP.md).
 
 ## System boundary
 
@@ -35,7 +35,7 @@ Arrows to source systems are conditional on research/authorization. Local reposi
 - **Playback:** AndroidX Media3 ExoPlayer hosted in MediaSessionService, controlled through MediaController; audio focus, media notification, lifecycle, interruptions and resume handled centrally.
 - **Test seams:** Injectable source/repository/clock where appropriate; synthetic fixtures, local HTTP/MockWebServer, fake catalog for UI and real playback instrumentation.
 
-The scaffold starts with one `:app` module: `pl.prplus.archive` is the launcher boundary, `ui` contains the Compose screen and `ui.theme` the visual theme. Add `catalog`, `playback` and `library` packages when those responsibilities have real implementations. Keep source, player and personal storage out of the UI; do not add empty modules or dependencies before they are used. The application ID remains provisional.
+The scaffold starts with one `:app` module: `pl.prplus.archive` is the launcher boundary, `ui` contains the Compose screen and `ui.theme` the visual theme. `catalog` now contains the offline metadata model, source contract and SQLite implementation. Add `playback` and `library` packages when those responsibilities have real implementations. Keep source, player and personal storage out of the UI; do not add empty modules or dependencies before they are used. The application ID remains provisional.
 
 ## Backend decision
 
