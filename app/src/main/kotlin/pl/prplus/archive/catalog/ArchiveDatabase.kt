@@ -37,7 +37,7 @@ private fun ArchiveNamespace.syncKey(scope: String?): String =
 internal class InvalidPage(val failure: SourceFailure) : Exception()
 
 internal class ArchiveDatabase(context: Context, name: String?) :
-    SQLiteOpenHelper(context.applicationContext, name, null, 2) {
+    SQLiteOpenHelper(context.applicationContext, name, null, 3) {
 
     override fun onConfigure(db: SQLiteDatabase) {
         db.setForeignKeyConstraintsEnabled(true)
@@ -118,6 +118,7 @@ internal class ArchiveDatabase(context: Context, name: String?) :
             )
             """.trimIndent(),
         )
+        createProgrammeImports(db)
         db.execSQL("CREATE TABLE archive_cursor (source TEXT, cursor TEXT, PRIMARY KEY(source, cursor))")
         db.execSQL(
             """
@@ -129,10 +130,46 @@ internal class ArchiveDatabase(context: Context, name: String?) :
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        check(oldVersion == 1 && newVersion == 2)
-        db.execSQL("ALTER TABLE archive_sync ADD COLUMN skipped_listings INTEGER NOT NULL DEFAULT 0")
-        db.execSQL("ALTER TABLE archive_sync ADD COLUMN last_observed_at INTEGER")
+        check(oldVersion in 1..2 && newVersion == 3)
+        if (oldVersion == 1) {
+            db.execSQL("ALTER TABLE archive_sync ADD COLUMN skipped_listings INTEGER NOT NULL DEFAULT 0")
+            db.execSQL("ALTER TABLE archive_sync ADD COLUMN last_observed_at INTEGER")
+        }
+        createProgrammeImports(db)
     }
+
+    private fun createProgrammeImports(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE archive_programme_import (
+                source TEXT NOT NULL,
+                programme_id TEXT NOT NULL,
+                confirmed_path TEXT NOT NULL,
+                PRIMARY KEY(source, programme_id)
+            )
+            """.trimIndent(),
+        )
+    }
+
+    private fun SQLiteDatabase.rememberProgrammeImport(programme: ArchiveId, confirmedPath: String) {
+        val fields = arrayOf(programme.namespace.value, programme.sourceKey)
+        val prior = query(
+            "archive_programme_import", arrayOf("confirmed_path"), "source=? AND programme_id=?",
+            fields, null, null, null,
+        ).use { if (it.moveToFirst()) it.getString(0) else null }
+        if (prior != confirmedPath) {
+            replaceOrThrow("archive_programme_import", null, ContentValues().apply {
+                put("source", programme.namespace.value)
+                put("programme_id", programme.sourceKey)
+                put("confirmed_path", confirmedPath)
+            })
+        }
+    }
+
+    fun programmeImportPath(programme: ArchiveId): String? = readableDatabase.query(
+        "archive_programme_import", arrayOf("confirmed_path"), "source=? AND programme_id=?",
+        arrayOf(programme.namespace.value, programme.sourceKey), null, null, null,
+    ).use { if (it.moveToFirst()) it.getString(0) else null }
 
     private inline fun <T> transaction(block: (SQLiteDatabase) -> T): T {
         val db = writableDatabase
@@ -197,7 +234,13 @@ internal class ArchiveDatabase(context: Context, name: String?) :
     }
 
     /** Null means a concurrent sync changed the checkpoint; a losing request may not mutate it. */
-    fun apply(expected: SyncState, page: ArchiveReply.Page, now: Instant, checkActive: () -> Unit): SyncState? =
+    fun apply(
+        expected: SyncState,
+        page: ArchiveReply.Page,
+        now: Instant,
+        programmeRoute: ProgrammeRouteAdmission?,
+        checkActive: () -> Unit,
+    ): SyncState? =
         try {
             transaction { db ->
                 val source = expected.namespace
@@ -317,6 +360,18 @@ internal class ArchiveDatabase(context: Context, name: String?) :
                         maxOf(next.lastObservedAt ?: now, now)
                     } else next.lastObservedAt,
                 )
+                if (programmeRoute != null && expected.mode == RefreshMode.OBSERVATIONAL &&
+                    programmeRoute.programme.namespace == source && !page.skippedListing &&
+                    page.entries.any {
+                        if (expected.cursor == null) it is Programme && it.id == programmeRoute.programme
+                        else it is Episode && it.programme == programmeRoute.programme
+                    }
+                ) {
+                    // Replace the accepted resume path only with a safely
+                    // committed page, not a candidate link that failed or was
+                    // cancelled before a single valid page arrived.
+                    db.rememberProgrammeImport(programmeRoute.programme, programmeRoute.confirmedPath)
+                }
                 db.writeState(progressed)
                 checkActive()
                 progressed
@@ -356,15 +411,30 @@ internal class ArchiveDatabase(context: Context, name: String?) :
         """.trimIndent(), arrayOf(match, limit.toString()),
     ).use(::readEntries)
 
-    fun entries(namespace: ArchiveNamespace, kind: EntryKind, parent: EntryKey?, limit: Int): List<ArchiveEntry> {
+    fun programmeEpisodeCount(programme: ArchiveId): Long = readableDatabase.rawQuery(
+        "SELECT COUNT(*) FROM archive_entry WHERE source=? AND kind='EPISODE' AND parent_kind='PROGRAMME' AND parent_id=?",
+        arrayOf(programme.namespace.value, programme.sourceKey),
+    ).use { rows -> if (rows.moveToFirst()) rows.getLong(0) else 0L }
+
+    fun entry(key: EntryKey): ArchiveEntry? = readableDatabase.versionedEntry(key)?.second
+
+    fun entries(
+        namespace: ArchiveNamespace,
+        kind: EntryKind,
+        parent: EntryKey?,
+        limit: Int,
+        offset: Int,
+    ): List<ArchiveEntry> {
         val args = mutableListOf(namespace.value, kind.name)
         val parentWhere = if (parent == null) "" else {
             args.addAll(listOf(parent.kind.name, parent.id.sourceKey))
             " AND parent_kind=? AND parent_id=?"
         }
+        val sort = if (kind == EntryKind.EPISODE) "broadcast_wall_time DESC, title COLLATE NOCASE, source_id"
+        else "title COLLATE NOCASE, source_id"
         return readableDatabase.query(
             "archive_entry", null, "source=? AND kind=?$parentWhere", args.toTypedArray(),
-            null, null, "title COLLATE NOCASE, source_id", limit.toString(),
+            null, null, sort, "$limit OFFSET $offset",
         ).use(::readEntries)
     }
 

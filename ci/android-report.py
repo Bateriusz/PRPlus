@@ -3,9 +3,14 @@
 
 from pathlib import Path
 import shutil
+import struct
 import sys
 import tempfile
 import xml.etree.ElementTree as ET
+import zlib
+
+UI_IMAGES = ("home.png", "link-preview.png", "programme-complete.png")
+PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 
 
 def copy_reports(source, destination, suffixes, pattern="*"):
@@ -60,7 +65,7 @@ def prepare(mode, evidence):
             build / "outputs/androidTest-results/connected/debug",
             reports / "androidTests/connected/debug",
         ]
-    paths.extend(evidence / name for name in ("junit-xml", "junit-html", "apk", "lint"))
+    paths.extend(evidence / name for name in ("junit-xml", "junit-html", "apk", "lint", "ui-screenshots"))
     backup = None
     for index, path in enumerate(paths):
         if not path.exists() and not path.is_symlink():
@@ -74,7 +79,45 @@ def prepare(mode, evidence):
         print(f"Previous build/test outputs saved separately: {backup}")
 
 
+def valid_ui_image(path):
+    """Validate the bounded PNG container, including both dimensions and chunk CRCs."""
+    try:
+        if path.is_symlink() or not 45 <= path.stat().st_size <= 8 * 1024 * 1024:
+            return False
+        data = path.read_bytes()
+    except OSError:
+        return False
+    if not data.startswith(PNG_SIGNATURE):
+        return False
+    offset = len(PNG_SIGNATURE)
+    has_pixels = False
+    while offset + 12 <= len(data):
+        size = struct.unpack_from(">I", data, offset)[0]
+        end = offset + size + 12
+        if end > len(data):
+            return False
+        chunk = data[offset + 4:end - 4]
+        checksum = struct.unpack_from(">I", data, end - 4)[0]
+        if checksum != zlib.crc32(chunk):
+            return False
+        kind = chunk[:4]
+        if offset == len(PNG_SIGNATURE):
+            if kind != b"IHDR" or size != 13:
+                return False
+            width, height = struct.unpack_from(">II", chunk, 4)
+            if not (1 <= width <= 4096 and 1 <= height <= 4096):
+                return False
+        if kind == b"IDAT" and size:
+            has_pixels = True
+        if kind == b"IEND":
+            return has_pixels and size == 0 and end == len(data)
+        offset = end
+    return False
+
+
 def main():
+    if sys.argv[1] == "validate-ui-image":
+        return 0 if valid_ui_image(Path(sys.argv[2])) else 1
     if sys.argv[1] == "prepare":
         mode, evidence = sys.argv[2:]
         prepare(mode, Path(evidence))
@@ -92,11 +135,11 @@ def main():
         copy_reports(reports / "tests/testDebugUnitTest", evidence / "junit-html", html_suffixes)
         copy_reports(reports, evidence / "lint", {".xml", ".html", ".txt"}, "lint-results-debug.*")
         copy_reports(build / "outputs/apk/debug", evidence / "apk", {".apk"})
-    elif mode == "instrumentation" and phase in {"gradle-instrumentation", "finished"}:
+    elif mode == "instrumentation" and phase in {"gradle-instrumentation", "ui-evidence", "finished"}:
         copy_reports(build / "outputs/androidTest-results/connected/debug", xml, {".xml"})
         copy_reports(reports / "androidTests/connected/debug", evidence / "junit-html", html_suffixes)
 
-    report_phase = phase in {"gradle-build", "gradle-instrumentation", "finished"}
+    report_phase = phase in {"gradle-build", "gradle-instrumentation", "ui-evidence", "finished"}
     completed, failed = test_results(xml) if report_phase else (0, [])
     if exit_code:
         if failed:
@@ -105,12 +148,18 @@ def main():
             result = "INFRASTRUCTURE FAILURE (before test execution)"
         elif phase == "gradle-instrumentation":
             result = "RUNNER, DEVICE OR GRADLE FAILURE (no application test failure reported)"
+        elif phase == "ui-evidence" and completed:
+            result = "MISSING OR INVALID UI SCREENSHOT EVIDENCE (application tests reported no failures)"
         else:
             result = "GRADLE, BUILD OR LINT FAILURE (see Gradle log)"
     elif not completed:
         result = "NO APPLICATION TEST RESULTS (not a pass)"
     elif failed:
         result = "TEST FAILURE (unexpected successful Gradle exit)"
+    elif mode == "instrumentation" and phase == "finished" and not all(
+        valid_ui_image(evidence / "ui-screenshots" / name) for name in UI_IMAGES
+    ):
+        result = "MISSING OR INVALID UI SCREENSHOT EVIDENCE (application tests reported no failures)"
     elif mode == "build" and not all(
         (evidence / artifact).is_file()
         for artifact in ("apk/app-debug.apk", "lint/lint-results-debug.xml")

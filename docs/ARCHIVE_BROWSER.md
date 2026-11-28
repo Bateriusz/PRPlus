@@ -1,0 +1,58 @@
+# Browsing the archive (PRP-5)
+
+The Polish interface opens locally and does not refresh Polish Radio merely
+because the app was launched or shared a URL. All catalogue traffic follows
+an explicit foreground button press. Discovery can check up to eight
+directory pages per action. A confirmed single programme link follows
+its pages to the end, meets the source safety bound, and can be stopped. Slate/earth colours and branding
+come from the existing original theme and icon.
+
+- **Browse:** select an antenna, programme and episode. Episode pages put
+  newest known local broadcast times first, then entries without a known
+  broadcast time. Previous/next pages are selectable for long collections.
+- **Search:** use *Szukaj w całym archiwum* from the start screen before
+  selecting an antenna. Results are indexed locally across all saved
+  stations and pages; programme/episode labels are distinct. The first
+  50 matching entries are shown and can be refined. SQLite handles Polish
+  case/diacritics, the Wiernik abbreviation and ISO date/month queries.
+- **Add a public link:** use *Dodaj audycję z linku* from home or search,
+  including when no stored result is found. Paste the exact public programme
+  or episode link, see its validated source/type and confirm *Dodaj do
+  katalogu*. Android’s Sharesheet accepts plain-text links and opens the
+  same preview. Receiving an intent is not confirmation. The preview
+  does not load a title or audio. After an import commits, navigation uses the
+  returned stable catalogue identity, never a guessed slug or CDN ID. Newly
+  saved episodes appear while the confirmed programme continues importing.
+  If interrupted, use *Wczytaj kolejne odcinki z linku*; it resumes the saved
+  checkpoint. Even a programme link with a last-page parameter imports from
+  the first page, and separately published parts remain separate episodes.
+  A programme shows its stored episode count and a terminal import banner
+  only after all its available listing pages have been processed. This is
+  independent of partial coverage across the whole archive. The last
+  programme link that successfully committed a page is stored separately
+  from the catalogue's mutable programme URL; a failed alias cannot replace
+  its checkpoint or completion. See [public source boundaries](ARCHIVE_PUBLIC.md).
+- **Partial/offline:** the app displays index coverage, last successful
+  observation, gaps, saved counts and typed errors. An empty local result
+  does not prove an episode is absent online. Refresh/import retries are
+  explicit and preserve saved data and source backoff. Leaving the app
+  cancels network work, leaving committed checkpoints intact.
+- **Details/player:** show source metadata and whether a public MP3 locator
+  was declared. The player entry is disabled until #6; no audio is requested,
+  played, written or rehosted by this UI.
+- **Navigation and accessibility:** system Back and labelled on-screen Back
+  retain query, page and per-screen scroll. Screen headings, text labels,
+  48dp+ touch targets, UI that wraps with font size and system colour schemes
+  support accessible viewing. The home screen discloses independence.
+
+## Validation
+
+Deterministic Compose instrumentation uses fixture metadata, including
+canonical Wiernik and Strefa Dread, an unrelated programme beyond the first
+antenna page, an initially unlisted programme, an exact episode link,
+an unavailable locator and offline retry. Launcher instrumentation tests
+real Android intent preview and recreation without confirming it.
+No public network service is needed by the required CI jobs. The existing
+`android-instrumentation-evidence` artifact also collects actual emulator
+screenshots of the home, unconfirmed link preview and complete 312-episode
+synthetic programme. No broadcaster webpage is captured.

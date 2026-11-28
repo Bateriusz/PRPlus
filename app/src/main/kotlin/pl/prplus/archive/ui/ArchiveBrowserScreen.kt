@@ -1,0 +1,434 @@
+package pl.prplus.archive.ui
+
+import androidx.activity.compose.BackHandler
+import androidx.annotation.StringRes
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import pl.prplus.archive.R
+import pl.prplus.archive.catalog.EntryKind
+import pl.prplus.archive.catalog.Episode
+import pl.prplus.archive.catalog.IndexCoverage
+import pl.prplus.archive.catalog.IndexStatus
+import pl.prplus.archive.catalog.Programme
+import pl.prplus.archive.catalog.SourceFailure
+import java.time.Instant
+import java.time.LocalDateTime
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun ArchiveBrowserScreen(model: ArchiveBrowserModel) {
+    val state by model.state.collectAsState()
+    val holder = rememberSaveableStateHolder()
+    val keyboard = LocalSoftwareKeyboardController.current
+    val focus = LocalFocusManager.current
+    BackHandler(state.route != ArchiveRoute.Home, model::back)
+    val screenTitle = when (state.route.kind) {
+        ArchiveScreenKind.HOME -> stringResource(R.string.archive_title)
+        ArchiveScreenKind.SEARCH -> stringResource(R.string.archive_search)
+        ArchiveScreenKind.IMPORT -> stringResource(R.string.archive_add_link)
+        ArchiveScreenKind.STATION -> stringResource(R.string.archive_programmes)
+        ArchiveScreenKind.PROGRAMME -> stringResource(R.string.archive_episodes)
+        ArchiveScreenKind.EPISODE -> stringResource(R.string.archive_episode)
+    }
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text(screenTitle, Modifier.semantics { heading() }) },
+                navigationIcon = {
+                    if (state.route != ArchiveRoute.Home) {
+                        TextButton(onClick = model::back, modifier = Modifier.heightIn(min = 48.dp)) {
+                            Text(stringResource(R.string.archive_back))
+                        }
+                    }
+                },
+            )
+        },
+    ) { padding ->
+        holder.SaveableStateProvider("${state.route.key}:${state.offset}") {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize().padding(padding).imePadding().testTag("archive-screen"),
+                state = rememberLazyListState(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                item("top-space") { Column(Modifier.padding(top = 2.dp)) {} }
+                if (state.route.kind == ArchiveScreenKind.HOME) {
+                    item("home-menu") {
+                        Body {
+                            Button(model::search, Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                                Text(stringResource(R.string.archive_search))
+                            }
+                            LinkAction(model)
+                        }
+                    }
+                }
+                if (state.route.kind == ArchiveScreenKind.SEARCH) {
+                    item("search-menu") {
+                        Body {
+                            OutlinedTextField(
+                                value = state.query,
+                                onValueChange = model::setQuery,
+                                label = { Text(stringResource(R.string.archive_search_input)) },
+                                modifier = Modifier.fillMaxWidth().testTag("archive-query"),
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                keyboardActions = KeyboardActions(onSearch = { focus.clearFocus(); keyboard?.hide() }),
+                            )
+                            Text(stringResource(R.string.archive_search_hint))
+                            LinkAction(model)
+                        }
+                    }
+                }
+                if (state.work != null) {
+                    item("foreground-progress") {
+                        Body {
+                            LinearProgressIndicator(Modifier.fillMaxWidth())
+                            val message = if (state.work == ArchiveWork.IMPORT) R.string.archive_import_progress
+                            else R.string.archive_progress
+                            val progressText = if (state.work == ArchiveWork.IMPORT) stringResource(message, state.progress)
+                            else stringResource(message, state.progress, ArchiveBrowserModel.REQUEST_BATCH)
+                            Text(
+                                progressText,
+                                Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                            )
+                            TextButton(model::pauseNetworkWork, Modifier.heightIn(min = 48.dp)) {
+                                Text(stringResource(R.string.archive_stop))
+                            }
+                        }
+                    }
+                }
+                if (state.route in listOf(ArchiveRoute.Home, ArchiveRoute.Search)) {
+                    item("index") { Body { IndexCard(state, model, compact = state.route == ArchiveRoute.Search) } }
+                }
+                when (state.route.kind) {
+                    ArchiveScreenKind.IMPORT -> item("link-import") { Body { ImportForm(state, model) } }
+                    ArchiveScreenKind.EPISODE -> item("detail") {
+                        Body {
+                            StatusErrors(state, model)
+                            state.detail?.let { EpisodeDetail(it) }
+                            if (state.detail == null && !state.loading && !state.listError) {
+                                Text(stringResource(R.string.archive_not_found))
+                            }
+                        }
+                    }
+                    else -> {
+                        if (state.route.kind == ArchiveScreenKind.STATION ||
+                            state.route.kind == ArchiveScreenKind.PROGRAMME ||
+                            state.route.kind == ArchiveScreenKind.HOME
+                        ) item("collection-title") {
+                            Body {
+                                when (state.route.kind) {
+                                    ArchiveScreenKind.HOME -> Section(stringResource(R.string.archive_stations))
+                                    else -> state.detail?.let {
+                                        Section(it.entry.title)
+                                        it.station?.let { x -> Text(x) }
+                                    }
+                                }
+                                state.programmeImport?.let { imported ->
+                                    Text(stringResource(R.string.archive_programme_episode_count, imported.indexedEpisodes))
+                                    if (imported.complete) {
+                                        Text(
+                                            stringResource(R.string.archive_programme_import_complete),
+                                            Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                                        )
+                                        Text(stringResource(R.string.archive_programme_import_scope))
+                                    } else if (!state.importError) SourceError(imported.status)
+                                }
+                                if (state.route == state.activeImportRoute && state.importError) {
+                                    SourceError(state.importStatus)
+                                    Text(stringResource(R.string.archive_import_partial_failed), color = MaterialTheme.colorScheme.error)
+                                }
+                                if (state.continuationLink != null) {
+                                    FilledTonalButton(
+                                        model::continueImport, Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                                        enabled = state.work == null,
+                                    ) {
+                                        Text(stringResource(R.string.archive_continue_link))
+                                    }
+                                }
+                            }
+                        }
+                        if (state.loading || state.listError) item("loading") { Body { StatusErrors(state, model) } }
+                        if (!state.loading && !state.listError && state.rows.isEmpty()) item("empty") {
+                            Body { EmptyList(state) }
+                        }
+                        items(state.rows, key = { "${it.key.kind}:${it.key.id.namespace.value}:${it.key.id.sourceKey}" }) { row ->
+                            Body { CatalogueRow(row, model) }
+                        }
+                        if (state.hasMore || state.offset > 0) item("browse-page") {
+                            Body {
+                                if (state.offset > 0) FilledTonalButton(
+                                    model::previousPage, Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                                    enabled = !state.loading,
+                                ) { Text(stringResource(R.string.archive_previous_page)) }
+                                if (state.hasMore) FilledTonalButton(
+                                    model::loadMore, Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                                    enabled = !state.loading,
+                                ) { Text(stringResource(R.string.archive_next_page)) }
+                            }
+                        }
+                        if (state.route == ArchiveRoute.Search && state.rows.size == ArchiveBrowserModel.SEARCH_LIMIT) {
+                            item("search-limit") { Body { Text(stringResource(R.string.archive_search_limit, ArchiveBrowserModel.SEARCH_LIMIT)) } }
+                        }
+                    }
+                }
+                if (state.route == ArchiveRoute.Home) {
+                    item("independent") {
+                        Body {
+                            HorizontalDivider()
+                            Text(stringResource(R.string.unofficial_notice), style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
+                item("bottom-space") { Column(Modifier.padding(bottom = 14.dp)) {} }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Body(content: @Composable () -> Unit) {
+    Column(
+        Modifier.widthIn(max = 640.dp).fillMaxWidth().padding(horizontal = 20.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) { content() }
+}
+
+@Composable
+private fun Section(text: String) {
+    Text(text, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
+}
+
+@Composable
+private fun LinkAction(model: ArchiveBrowserModel) {
+    FilledTonalButton({ model.openLink() }, Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+        Text(stringResource(R.string.archive_add_link))
+    }
+}
+
+@Composable
+private fun IndexCard(state: ArchiveBrowserState, model: ArchiveBrowserModel, compact: Boolean) {
+    val status = state.status
+    Card(
+        Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (!compact) Section(stringResource(R.string.archive_index_title))
+            Text(stringResource(when (status?.coverage) {
+                IndexCoverage.PARTIAL -> R.string.archive_index_partial
+                IndexCoverage.COMPLETE -> R.string.archive_index_complete
+                IndexCoverage.UNINDEXED -> R.string.archive_index_unindexed
+                null -> if (state.loading) R.string.archive_index_loading else R.string.archive_index_unknown
+            }))
+            if (status != null) {
+                val counts = status.counts
+                if (!compact) Text(stringResource(R.string.archive_counts, counts.stations, counts.programmes, counts.episodes))
+                val observed = status.lastObservedAt ?: status.lastCompleteAt
+                Text(if (observed == null) stringResource(R.string.archive_no_freshness)
+                else stringResource(R.string.archive_freshness, formatInstant(observed)))
+                if (status.skippedListings > 0) {
+                    Text(stringResource(R.string.archive_skipped, status.skippedListings))
+                }
+                SourceError(status)
+            }
+            if (state.workError) Text(stringResource(R.string.archive_work_error), color = MaterialTheme.colorScheme.error)
+            FilledTonalButton(model::discover, Modifier.fillMaxWidth().heightIn(min = 48.dp), enabled = state.work == null) {
+                Text(stringResource(when {
+                    status?.failure != null || state.workError -> R.string.archive_retry
+                    status?.checkpoint != null -> R.string.archive_continue
+                    else -> R.string.archive_discover
+                }))
+            }
+        }
+    }
+}
+
+@Composable
+private fun SourceError(status: IndexStatus?) {
+    val failure = status?.failure ?: return
+    Text(
+        stringResource(when (failure) {
+            SourceFailure.OFFLINE -> R.string.archive_offline
+            SourceFailure.TIMEOUT -> R.string.archive_timeout
+            SourceFailure.RATE_LIMITED -> R.string.archive_rate_limit
+            SourceFailure.TEMPORARILY_UNAVAILABLE -> R.string.archive_temporary
+            SourceFailure.NOT_AUTHORIZED -> R.string.archive_denied
+            SourceFailure.INVALID_METADATA -> R.string.archive_bad_metadata
+            SourceFailure.REVISION_CHANGED, SourceFailure.COVERAGE_MISMATCH, SourceFailure.CURSOR_CYCLE ->
+                R.string.archive_changed
+        }),
+        Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+        color = MaterialTheme.colorScheme.error,
+    )
+    status.retryNotBefore?.let { Text(stringResource(R.string.archive_retry_after, formatInstant(it))) }
+}
+
+@Composable
+private fun StatusErrors(state: ArchiveBrowserState, model: ArchiveBrowserModel) {
+    if (state.loading) {
+        Text(
+            stringResource(R.string.archive_loading),
+            Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+        )
+    } else if (state.listError) {
+        Text(stringResource(R.string.archive_load_error), color = MaterialTheme.colorScheme.error)
+        TextButton(model::retryLoad, Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.archive_retry)) }
+    }
+}
+
+@Composable
+private fun EmptyList(state: ArchiveBrowserState) {
+    @StringRes val label = when (state.route.kind) {
+        ArchiveScreenKind.HOME -> R.string.archive_empty_stations
+        ArchiveScreenKind.STATION -> R.string.archive_empty_programmes
+        ArchiveScreenKind.PROGRAMME -> R.string.archive_empty_episodes
+        ArchiveScreenKind.SEARCH -> if (state.query.isBlank()) return else R.string.archive_empty_search
+        else -> return
+    }
+    Text(stringResource(label))
+    if (state.route == ArchiveRoute.Search && state.status?.coverage != IndexCoverage.COMPLETE) {
+        Text(stringResource(R.string.archive_partial_search))
+    }
+}
+
+@Composable
+private fun CatalogueRow(row: ArchiveRow, model: ArchiveBrowserModel) {
+    Card(
+        Modifier.fillMaxWidth().heightIn(min = 52.dp)
+            .clickable(role = Role.Button) { model.open(row) }.testTag("row:${row.key.id.sourceKey}"),
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(stringResource(row.key.kind.label()), style = MaterialTheme.typography.labelLarge)
+            Text(row.entry.title, style = MaterialTheme.typography.titleMedium)
+            row.station?.let { Text(it) }
+            if (row.entry is Episode) {
+                row.programme?.let { Text(it) }
+                Text(row.entry.broadcastTime?.local?.let(::formatLocal) ?: stringResource(R.string.archive_date_unknown))
+                Text(stringResource(if (row.hasMp3) R.string.archive_mp3 else R.string.archive_no_mp3))
+            }
+        }
+    }
+}
+
+@Composable
+private fun EpisodeDetail(row: ArchiveRow) {
+    val episode = row.entry as? Episode ?: return
+    Section(episode.title)
+    row.station?.let { Text(it) }
+    row.programme?.let { Text(it) }
+    Text(episode.broadcastTime?.local?.let(::formatLocal) ?: stringResource(R.string.archive_date_unknown))
+    episode.durationSeconds?.let { Text(stringResource(R.string.archive_duration, formatDuration(it))) }
+    val presenters = episode.presenters
+    if (presenters.isNotEmpty()) Text(stringResource(R.string.archive_presenters, presenters.joinToString(", ")))
+    Text(stringResource(if (row.hasMp3) R.string.archive_mp3 else R.string.archive_no_mp3))
+    if (row.hasMp3) {
+        Text(stringResource(R.string.archive_mp3_note))
+        Button(onClick = {}, enabled = false, modifier = Modifier.heightIn(min = 48.dp).testTag("playback-entry")) {
+            Text(stringResource(R.string.archive_play))
+        }
+    }
+}
+
+@Composable
+private fun ImportForm(state: ArchiveBrowserState, model: ArchiveBrowserModel) {
+    val keyboard = LocalSoftwareKeyboardController.current
+    val focus = LocalFocusManager.current
+    Text(stringResource(R.string.archive_link_description))
+    OutlinedTextField(
+        value = state.importText,
+        onValueChange = { model.setLinkText(it) },
+        enabled = state.work != ArchiveWork.IMPORT,
+        modifier = Modifier.fillMaxWidth().testTag("archive-link"),
+        label = { Text(stringResource(R.string.archive_link_field)) },
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Done),
+        keyboardActions = KeyboardActions(onDone = { focus.clearFocus(); keyboard?.hide() }),
+        isError = state.linkError,
+    )
+    if (state.linkError) Text(stringResource(R.string.archive_link_invalid), color = MaterialTheme.colorScheme.error)
+    state.preview?.let { link ->
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Section(stringResource(R.string.archive_link_preview))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(stringResource(if (link.isEpisode) R.string.archive_episode else R.string.archive_programme))
+                    Text(link.station)
+                }
+                Text(link.url)
+                Text(stringResource(if (link.isEpisode) R.string.archive_link_episode_only else R.string.archive_link_all_pages))
+                if (state.importStatus == null || state.importStatus.committedPages == 0L) {
+                    Text(stringResource(R.string.archive_link_explain))
+                }
+            }
+        }
+        SourceError(state.importStatus)
+        if (state.importError) Text(stringResource(R.string.archive_link_not_added), color = MaterialTheme.colorScheme.error)
+        Button(
+            model::confirmImport, Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("confirm-link"),
+            enabled = state.work == null,
+        ) {
+            Text(stringResource(if (state.importError || state.importStatus?.failure != null) R.string.archive_retry else R.string.archive_link_confirm))
+        }
+    }
+}
+
+@StringRes
+private fun EntryKind.label(): Int = when (this) {
+    EntryKind.STATION -> R.string.archive_station
+    EntryKind.PROGRAMME -> R.string.archive_programme
+    EntryKind.EPISODE -> R.string.archive_episode
+}
+
+private val Polish = Locale.forLanguageTag("pl-PL")
+private val formatter = DateTimeFormatter.ofPattern("d MMM yyyy, HH:mm", Polish)
+private fun formatLocal(date: LocalDateTime): String = date.format(formatter)
+private fun formatInstant(instant: Instant): String = formatLocal(LocalDateTime.ofInstant(instant, ZoneId.systemDefault()))
+private fun formatDuration(seconds: Long): String =
+    String.format(Locale.ROOT, "%d:%02d:%02d", seconds / 3600, seconds % 3600 / 60, seconds % 60)

@@ -1,10 +1,12 @@
 """Local, deterministic checks of the CI evidence gate (no SDK or network)."""
 
 from pathlib import Path
+import struct
 import subprocess
 import sys
 import tempfile
 import unittest
+import zlib
 
 
 SCRIPT = Path(__file__).with_name("android-report.py").resolve()
@@ -76,6 +78,33 @@ class EvidenceGate(unittest.TestCase):
         self.assertIn("application_test_cases=0", result.stdout)
         self.assertNotIn("failed_test=", result.stdout)
         self.assertFalse((self.evidence / "junit-xml").exists())
+
+    def test_missing_ui_evidence_retains_passed_application_xml(self):
+        self.xml_case()
+        result = self.report(1, "ui-evidence")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("MISSING OR INVALID UI SCREENSHOT EVIDENCE", result.stdout)
+        self.assertIn("application_test_cases=1", result.stdout)
+        self.assertTrue((self.evidence / "junit-xml/TEST-device.xml").is_file())
+        self.assertNotIn("failed_test=", result.stdout)
+
+    def test_success_requires_three_valid_png_containers(self):
+        self.xml_case()
+        directory = self.evidence / "ui-screenshots"
+        directory.mkdir()
+
+        def chunk(kind, body):
+            content = kind + body
+            return struct.pack(">I", len(body)) + content + struct.pack(">I", zlib.crc32(content))
+
+        png = (b"\x89PNG\r\n\x1a\n" +
+               chunk(b"IHDR", struct.pack(">2I5B", 1, 1, 8, 2, 0, 0, 0)) +
+               chunk(b"IDAT", zlib.compress(b"\x00\x00\x00\x00")) + chunk(b"IEND", b""))
+        for name in ("home.png", "link-preview.png", "programme-complete.png"):
+            (directory / name).write_bytes(png)
+        self.assertEqual(self.report(0, "finished").returncode, 0)
+        (directory / "home.png").write_bytes(png[:-1])
+        self.assertNotEqual(self.report(0, "finished").returncode, 0)
 
     def test_previous_pass_xml_cannot_make_new_empty_run_green(self):
         self.xml_case()

@@ -49,9 +49,35 @@ class PublicRadioArchive private constructor(
         return repository.synchronize(linkSource(link), RefreshMode.OBSERVATIONAL, restart, maxPages)
     }
 
-    internal fun linkSource(link: PublicCatalogueLink): ArchiveSource = object : ScopedObservation {
+    internal fun previewLink(url: String): PublicCatalogueLink? = PublicCatalogueLink.parse(url, directories)
+
+    internal suspend fun importStatus(repository: ArchiveRepository, link: PublicCatalogueLink): IndexStatus =
+        repository.observationStatus(namespace, link.checkpointScope)
+
+    internal suspend fun importForNavigation(
+        repository: ArchiveRepository,
+        link: PublicCatalogueLink,
+        maxPages: Int,
+        restart: Boolean,
+    ): PublicImportReceipt {
+        require(maxPages in 1..40)
+        var observed: EntryKey? = null
+        val status = repository.synchronize(linkSource(link) { observed = it }, RefreshMode.OBSERVATIONAL, restart, maxPages)
+        val expected = if (link.episodePath == null) EntryKey(EntryKind.PROGRAMME, link.programme.programmeId(link.station))
+        else observed
+        val committed = expected?.takeIf { status.failure == null && repository.entry(it) != null }
+        return PublicImportReceipt(status, committed)
+    }
+
+    internal fun linkSource(
+        link: PublicCatalogueLink,
+        episodeObserved: (EntryKey) -> Unit = {},
+    ): ArchiveSource = object : ScopedObservation {
         override val namespace: ArchiveNamespace get() = NAMESPACE
         override val checkpointScope = link.checkpointScope
+        override val programmeRoute = if (link.episodePath == null) {
+            ProgrammeRouteAdmission(link.programme.programmeId(link.station), link.programme.path)
+        } else null
 
         override suspend fun fetch(request: ArchiveRequest): ArchiveReply = serial.withLock {
             fetchSafely {
@@ -61,6 +87,7 @@ class PublicRadioArchive private constructor(
                     if (request.cursor != null) malformedPublicCatalogue()
                     val html = transport.read(link.episodePath, clock)
                     val entry = PublicCatalogueHtml.episodeDetail(html, link)
+                    episodeObserved(entry.episode.key)
                     return@fetchSafely ArchiveReply.Page(
                         CONTRACT_VERSION,
                         base + checkNotNull(link.programme.copy(title = entry.showName).entry(link.station)) + entry.episode,
@@ -200,6 +227,8 @@ class PublicRadioArchive private constructor(
         }
     }
 }
+
+internal data class PublicImportReceipt(val status: IndexStatus, val committed: EntryKey?)
 
 private val PUBLIC_DIRECTORIES = listOf(
     PublicStationDirectory(
