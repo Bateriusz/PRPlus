@@ -1,5 +1,6 @@
 package pl.prplus.archive.ui
 
+import android.accessibilityservice.AccessibilityServiceInfo
 import android.content.ComponentName
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
@@ -9,28 +10,36 @@ import android.os.SystemClock
 import android.view.InputDevice
 import android.view.MotionEvent
 import androidx.annotation.OptIn
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performScrollToNode
-import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.test.withKeyDown
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -89,73 +98,92 @@ class ArchiveRedesignUiTest {
 
     @Test
     fun exploresRealArtworkShelvesGlobalSearchPersonalTabsAndPersistentAppearance() = fixture { server ->
-        ActivityScenario.launch(MainActivity::class.java).use { activity ->
-            ui.onNodeWithTag("archive-settings").assertContentDescriptionEquals(context.getString(R.string.archive_settings))
-            ui.onNodeWithTag("archive-search").assertContentDescriptionEquals(context.getString(R.string.archive_search))
-            ui.onNodeWithTag("archive-tab-home").assertIsSelected()
-            tapChecked(activity, "archive-tab-catalogue")
-            ui.onNodeWithTag("archive-tab-catalogue").assertIsSelected()
-            scrollTag("shelf:catalogue")
-            ui.onNodeWithTag("tile:prp-08").assertIsNotDisplayed()
-            saveUiScreenshot("redesign-catalogue")
-            repeat(4) { ui.onNodeWithTag("shelf:catalogue").performTouchInput { swipeLeft() } }
-            val lateTile = ui.onNodeWithTag("tile:prp-08").assertIsDisplayed()
-            val before = catalogueRailPosition()
-            val leftBefore = lateTile.fetchSemanticsNode().boundsInRoot.left
-            assertTrue("The real swipes must move the shelf away from its start: $before", before > 1f)
-            lateTile.performClick()
-            show("Nocne studio 08")
-            saveUiScreenshot("redesign-programme")
-            tapChecked(activity, "archive-tab-home")
-            ui.onNodeWithTag("archive-tab-home").assertIsSelected()
-            tapChecked(activity, "archive-tab-catalogue")
-            show("Nocne studio 08") // Catalogue retains its independent detail stack.
-            pressBack()
-            assertCatalogueViewport(before, leftBefore)
-            saveUiScreenshot("redesign-catalogue-restored")
-            activity.recreate()
-            assertCatalogueViewport(before, leftBefore)
-            ui.onNodeWithTag("station-chip:trzecia").performClick()
-            ui.onNodeWithTag("station-chip:trzecia").assertIsSelected()
-            tapChecked(activity, "archive-search")
-            ui.onNodeWithTag("archive-query").assertIsDisplayed()
-            ui.onNodeWithTag("archive-tabs").assertDoesNotExist()
-            saveUiScreenshot("redesign-search-initial")
-            search("ROCKA KLASYKA WG WIERNIKA")
-            scrollTag("row:wiernik")
-            ui.onNodeWithTag("row:wiernik").assertIsDisplayed()
-            search("rocka klasyka wedlug wiernika")
-            scrollTag("row:wiernik")
-            saveUiScreenshot("redesign-search-results")
-            search("strefa dread")
-            scrollTag("row:dread")
-            search("Zapiski z północy")
-            scrollTag("row:beyond")
-            ui.onNodeWithTag("archive-back").performClick()
-            tapChecked(activity, "archive-tab-home")
-            show("Katalog częściowy. Nie wszystkie audycje są ujęte w zapisanym katalogu.")
-            saveUiScreenshot("redesign-partial")
+        withMenuProbe {
+            ActivityScenario.launch(MainActivity::class.java).use { activity ->
+                ui.onNodeWithTag("archive-settings").assertContentDescriptionEquals(context.getString(R.string.archive_settings))
+                ui.onNodeWithTag("archive-search").assertContentDescriptionEquals(context.getString(R.string.archive_search))
+                ui.onNodeWithTag("archive-tab-home").assertIsSelected()
+                tapChecked(activity, "archive-tab-catalogue")
+                ui.onNodeWithTag("archive-tab-catalogue").assertIsSelected()
+                scrollTag("shelf:catalogue")
+                ui.onNodeWithTag("tile:prp-08").assertIsNotDisplayed()
+                saveUiScreenshot("redesign-catalogue")
+                repeat(4) { ui.onNodeWithTag("shelf:catalogue").performTouchInput { swipeLeft() } }
+                val lateTile = ui.onNodeWithTag("tile:prp-08").assertIsDisplayed()
+                val before = catalogueRailPosition()
+                val leftBefore = lateTile.fetchSemanticsNode().boundsInRoot.left
+                assertTrue("The real swipes must move the shelf away from its start: $before", before > 1f)
+                lateTile.performClick()
+                show("Nocne studio 08")
+                saveUiScreenshot("redesign-programme")
+                tapChecked(activity, "archive-tab-home")
+                ui.onNodeWithTag("archive-tab-home").assertIsSelected()
+                tapChecked(activity, "archive-tab-catalogue")
+                show("Nocne studio 08") // Catalogue retains its independent detail stack.
+                pressBack()
+                assertCatalogueViewport(before, leftBefore)
+                saveUiScreenshot("redesign-catalogue-restored")
+                activity.recreate()
+                assertCatalogueViewport(before, leftBefore)
+                ui.onNodeWithTag("station-chip:trzecia").performClick()
+                ui.onNodeWithTag("station-chip:trzecia").assertIsSelected()
+                tapChecked(activity, "archive-search")
+                ui.onNodeWithTag("archive-query").assertIsDisplayed()
+                ui.onNodeWithTag("archive-tabs").assertDoesNotExist()
+                saveUiScreenshot("redesign-search-initial")
+                search("ROCKA KLASYKA WG WIERNIKA")
+                scrollTag("row:wiernik")
+                ui.onNodeWithTag("row:wiernik").assertIsDisplayed()
+                search("rocka klasyka wedlug wiernika")
+                scrollTag("row:wiernik")
+                openNativeCopyMenu()
+                ui.onNodeWithTag("archive-query").performImeAction()
+                awaitNoEditingMenu()
+                ui.onNodeWithTag("row:wiernik").assertIsDisplayed()
+                saveUiScreenshot("redesign-search-results")
+                search("strefa dread")
+                scrollTag("row:dread")
+                search("Zapiski z północy")
+                scrollTag("row:beyond")
+                openNativeCopyMenu()
+                tapChecked(activity, "archive-back")
+                awaitNoEditingMenu()
+                ui.onNodeWithTag("archive-query").assertDoesNotExist()
+                tapChecked(activity, "archive-tab-home")
+                show("Katalog częściowy. Nie wszystkie audycje są ujęte w zapisanym katalogu.")
+                awaitNoEditingMenu()
+                saveUiScreenshot("redesign-partial")
 
-            tapChecked(activity, "archive-settings")
-            ui.onNodeWithTag("appearance-dark").assertIsSelected()
-            assertChrome(activity, true)
-            ui.onNodeWithTag("appearance-light").performClick().assertIsSelected()
-            assertChrome(activity, false)
-            activity.recreate()
-            ui.onNodeWithTag("appearance-light").assertIsSelected()
-            ui.onNodeWithTag("archive-back").performClick()
-            saveUiScreenshot("redesign-light")
-            tapChecked(activity, "archive-settings")
-            ui.onNodeWithTag("appearance-system").performClick().assertIsSelected()
-            var systemDark = false
-            activity.onActivity { current ->
-                systemDark = current.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK ==
-                    Configuration.UI_MODE_NIGHT_YES
+                tapChecked(activity, "archive-settings")
+                ui.onNodeWithTag("appearance-dark").assertIsSelected()
+                assertChrome(activity, true)
+                ui.onNodeWithTag("appearance-light").performClick().assertIsSelected()
+                assertChrome(activity, false)
+                activity.recreate()
+                ui.onNodeWithTag("appearance-light").assertIsSelected()
+                tapChecked(activity, "archive-back")
+                ui.waitUntil(8_000) {
+                    ui.onAllNodesWithTag("archive-tab-home").fetchSemanticsNodes().isNotEmpty() &&
+                        ui.onAllNodesWithTag("archive-screen").fetchSemanticsNodes().isNotEmpty()
+                }
+                ui.onNodeWithTag("archive-tab-home").assertIsSelected()
+                ui.onNodeWithTag("archive-screen").performScrollToIndex(0)
+                ui.onNodeWithText(context.getString(R.string.archive_home_intro)).assertIsDisplayed()
+                assertChrome(activity, false)
+                awaitNoEditingMenu()
+                saveUiScreenshot("redesign-light")
+                tapChecked(activity, "archive-settings")
+                ui.onNodeWithTag("appearance-system").performClick().assertIsSelected()
+                var systemDark = false
+                activity.onActivity { current ->
+                    systemDark = current.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK ==
+                        Configuration.UI_MODE_NIGHT_YES
+                }
+                assertChrome(activity, systemDark)
+                activity.recreate()
+                ui.onNodeWithTag("appearance-system").assertIsSelected()
+                assertTrue("Browse/theme/search never open the MP3", server.requests.isEmpty())
             }
-            assertChrome(activity, systemDark)
-            activity.recreate()
-            ui.onNodeWithTag("appearance-system").assertIsSelected()
-            assertTrue("Browse/theme/search never open the MP3", server.requests.isEmpty())
         }
     }
 
@@ -369,9 +397,54 @@ class ArchiveRedesignUiTest {
 
     private fun search(value: String) {
         val field = ui.onNodeWithTag("archive-query")
-        field.performClick()
-        field.performTextReplacement(value)
+        field.performTouchInput { click() }
+        field.performKeyInput {
+            withKeyDown(Key.CtrlLeft) { pressKey(Key.A) }
+            pressKey(Key.Backspace)
+        }
+        field.performTextInput(value)
         field.performImeAction()
+    }
+
+    private fun openNativeCopyMenu() {
+        val field = ui.onNodeWithTag("archive-query")
+        field.performTouchInput { click() }
+        field.assertIsFocused().performTouchInput {
+            longClick(Offset(center.x * .45f, center.y))
+        }
+        eventually { editingMenuVisible() }
+    }
+
+    private fun awaitNoEditingMenu() {
+        // Android draws the native popup outside Compose's clock. Wait for
+        // its disappearance to settle before taking an unmodified screen image.
+        var absentSince: Long? = null
+        eventually {
+            val now = SystemClock.uptimeMillis()
+            if (editingMenuVisible()) absentSince = null
+            else if (absentSince == null) absentSince = now
+            absentSince?.let { now - it >= 220 } == true
+        }
+    }
+
+    private fun editingMenuVisible(): Boolean {
+        val automation = instrumentation.uiAutomation
+        val names = listOf(android.R.string.cut, android.R.string.copy, android.R.string.selectAll).map(context::getString)
+        val roots = automation.windows.mapNotNull { it.root } + listOfNotNull(automation.rootInActiveWindow)
+        return roots.any { root ->
+            names.count { name ->
+                root.findAccessibilityNodeInfosByText(name).any { it.isVisibleToUser && it.text?.toString() == name }
+            } >= 2
+        }
+    }
+
+    private fun withMenuProbe(block: () -> Unit) {
+        val automation = instrumentation.uiAutomation
+        val flags = automation.serviceInfo.flags
+        automation.serviceInfo = automation.serviceInfo.apply { this.flags = flags or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS }
+        try { block() } finally {
+            automation.serviceInfo = automation.serviceInfo.apply { this.flags = flags }
+        }
     }
 
     private fun scrollTag(tag: String) = scrollTo { ui.onNodeWithTag("archive-screen").performScrollToNode(hasTestTag(tag)) }

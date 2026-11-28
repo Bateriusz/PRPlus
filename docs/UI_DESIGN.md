@@ -27,7 +27,9 @@ screenshots are not included here; runtime screenshots are for owner comparison.
 - Search opens from the top bar regardless of station; its rounded input
   uses the Android IME search action. Search, import and settings overlay the
   current tab. Those overlays hide the tabs and their nested routes keep the
-  same Back destination. With the keyboard present, the mini-player stays
+  same Back destination. Search's native edit menu is scoped to the focused
+  editor and closes on IME Search or when leaving the route. With the
+  keyboard present, the mini-player stays
   above it. Its body alone opens the full player; a separate circular control
   pauses, plays or retries. Closing the full player returns to the same route
   and does not stop, seek or restart the session.
@@ -74,7 +76,9 @@ generated waveform artwork, and the existing loopback original MP3. The Android
 instrumentation artifact retains existing screenshots and the named redesign
 screenshots for home with an active selection, catalogue, its restored swiped viewport, initial search,
 search results, programme, favourites, history, full player, partial catalogue,
-and light appearance. The device tests cover actual screen swipes, system Back,
+and light Home. Real text-entry, long-press and dismissal checks prevent
+the platform edit toolbar from leaking into the results or later captures.
+The device tests cover actual screen swipes, system Back,
 tap targets and navigation/IME bounds, including the pinned emulator's navigation
 modes and larger font. Check artifact provenance for the exact tested SHA,
 device log for API and resolution, and the individual JUnit outcome; these

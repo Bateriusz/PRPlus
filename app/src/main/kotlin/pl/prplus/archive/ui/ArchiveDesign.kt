@@ -33,6 +33,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.contextmenu.provider.LocalTextContextMenuDropdownProvider
+import androidx.compose.foundation.text.contextmenu.provider.LocalTextContextMenuToolbarProvider
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -48,13 +50,16 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.runtime.remember
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -62,6 +67,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalTextToolbar
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -99,6 +105,14 @@ internal fun ArchiveHeader(
     val requester = remember { FocusRequester() }
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
+    val legacyToolbar = LocalTextToolbar.current
+    val editMenu = remember { SearchTextMenu() }
+    fun finishSearchEditing() {
+        editMenu.focusChanged(false)
+        focus.clearFocus(force = true)
+        legacyToolbar.hide()
+        keyboard?.hide()
+    }
     Surface(color = MaterialTheme.colorScheme.background) {
         Row(
             Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
@@ -107,27 +121,50 @@ internal fun ArchiveHeader(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (!branded) {
-                IconButton(onClick = { keyboard?.hide(); onBack() }, modifier = Modifier.testTag("archive-back")) {
+                IconButton(onClick = {
+                    if (search) finishSearchEditing() else keyboard?.hide()
+                    onBack()
+                }, modifier = Modifier.testTag("archive-back")) {
                     ArchiveGlyph(R.drawable.prp_back, R.string.archive_back)
                 }
             }
             if (search) {
                 val label = stringResource(R.string.archive_search_input)
-                TextField(
-                    value = query,
-                    onValueChange = onQuery,
-                    modifier = Modifier.weight(1f).clip(RoundedCornerShape(26.dp)).focusRequester(requester)
-                        .testTag("archive-query").semantics { contentDescription = label },
-                    singleLine = true,
-                    placeholder = { Text(stringResource(R.string.archive_search_placeholder), maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    colors = TextFieldDefaults.colors(
-                        focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent,
-                    ),
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    keyboardActions = KeyboardActions(onSearch = { focus.clearFocus(); keyboard?.hide() }),
-                )
+                val toolbarProvider = LocalTextContextMenuToolbarProvider.current
+                val dropdownProvider = LocalTextContextMenuDropdownProvider.current
+                val toolbar = remember(toolbarProvider, editMenu) { toolbarProvider?.let(editMenu::scoped) }
+                val dropdown = remember(dropdownProvider, editMenu) { dropdownProvider?.let(editMenu::scoped) }
+                DisposableEffect(editMenu, legacyToolbar, keyboard) {
+                    onDispose {
+                        editMenu.focusChanged(false)
+                        legacyToolbar.hide()
+                        keyboard?.hide()
+                    }
+                }
+                CompositionLocalProvider(
+                    LocalTextContextMenuToolbarProvider provides toolbar,
+                    LocalTextContextMenuDropdownProvider provides dropdown,
+                ) {
+                    TextField(
+                        value = query,
+                        onValueChange = onQuery,
+                        modifier = Modifier.weight(1f).clip(RoundedCornerShape(26.dp)).focusRequester(requester)
+                            .onFocusChanged {
+                                editMenu.focusChanged(it.isFocused)
+                                if (!it.isFocused) legacyToolbar.hide()
+                            }.testTag("archive-query")
+                            .semantics { contentDescription = label },
+                        singleLine = true,
+                        placeholder = { Text(stringResource(R.string.archive_search_placeholder), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        colors = TextFieldDefaults.colors(
+                            focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent,
+                        ),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                        keyboardActions = KeyboardActions(onSearch = { finishSearchEditing() }),
+                    )
+                }
                 LaunchedEffect(Unit) { if (query.isBlank()) requester.requestFocus() }
             } else if (branded) {
                 Row(Modifier.weight(1f).semantics(mergeDescendants = true) { heading() }, verticalAlignment = Alignment.CenterVertically) {
