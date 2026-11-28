@@ -1,7 +1,6 @@
 package pl.prplus.archive.ui
 
 import android.accessibilityservice.AccessibilityServiceInfo
-import android.content.ComponentName
 import android.content.Context
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
@@ -50,8 +49,6 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.media3.common.C
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.session.MediaController
-import androidx.media3.session.SessionToken
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -76,13 +73,12 @@ import pl.prplus.archive.catalog.Programme
 import pl.prplus.archive.catalog.PublicRadioArchive
 import pl.prplus.archive.catalog.RefreshMode
 import pl.prplus.archive.catalog.Station
-import pl.prplus.archive.library.PersonalLibraries
-import pl.prplus.archive.playback.ArchivePlaybackService
 import pl.prplus.archive.playback.LocalPlaybackFixture
 import pl.prplus.archive.playback.LoopbackMp3
+import pl.prplus.archive.playback.PlaybackFixtureOwner
 import pl.prplus.archive.playback.eventually
-import pl.prplus.archive.playback.libraryNameForTest
 import pl.prplus.archive.playback.onMain
+import pl.prplus.archive.playback.withPlaybackFixtureController
 import pl.prplus.archive.saveUiScreenshot
 import pl.prplus.archive.ui.theme.Appearance
 import pl.prplus.archive.ui.theme.AppearanceSettings
@@ -91,7 +87,6 @@ import java.time.LocalDateTime
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
 import kotlin.math.abs
 
 @RunWith(AndroidJUnit4::class)
@@ -199,9 +194,7 @@ class ArchiveRedesignUiTest {
         server.firstResponseGate = beforeHeaders
         try {
             ActivityScenario.launch(MainActivity::class.java).use { activity ->
-                val token = SessionToken(context, ComponentName(context, ArchivePlaybackService::class.java))
-                val control = onMain { MediaController.Builder(context, token).buildAsync() }.get(8, TimeUnit.SECONDS)
-                try {
+                withPlaybackFixtureController(context) { control ->
                     scrollTag("featured-play")
                     tapChecked(activity, "featured-play")
                     eventually { server.requests.isNotEmpty() && onMain { control.playbackState == Player.STATE_BUFFERING } }
@@ -271,7 +264,7 @@ class ArchiveRedesignUiTest {
                     ui.onNodeWithText(context.getString(R.string.player_stop)).performScrollTo().performClick()
                     eventually { onMain { control.currentMediaItem == null } }
                     ui.onNodeWithTag("archive-mini-player").assertDoesNotExist()
-                } finally { onMain { control.release() } }
+                }
             }
         } finally { beforeHeaders.countDown() }
     }
@@ -280,9 +273,7 @@ class ArchiveRedesignUiTest {
     fun unavailableMp3OffersRetryAndAChunkedStreamShowsAnHonestlyUnknownDuration() = fixture { server ->
         server.mode = LoopbackMp3.Mode.GONE
         ActivityScenario.launch(MainActivity::class.java).use { activity ->
-            val token = SessionToken(context, ComponentName(context, ArchivePlaybackService::class.java))
-            val control = onMain { MediaController.Builder(context, token).buildAsync() }.get(8, TimeUnit.SECONDS)
-            try {
+            withPlaybackFixtureController(context) { control ->
                 scrollTag("featured-play")
                 tapChecked(activity, "featured-play")
                 eventually { onMain { control.playerError != null } }
@@ -308,7 +299,7 @@ class ArchiveRedesignUiTest {
                 eventually { onMain { control.currentMediaItem == null } }
                 assertEquals(listOf(0L, 0L), server.requests.map { it.second })
                 ui.onNodeWithTag("archive-mini-player").assertDoesNotExist()
-            } finally { onMain { control.release() } }
+            }
         }
     }
 
@@ -627,16 +618,10 @@ class ArchiveRedesignUiTest {
                     ArchiveReply.Page("prp10-artwork", listOf(station, another, wiernik, dread, beyond, episode, second) + samples, null)
             }
             ArchiveRepository(context, database).use { runBlocking { it.synchronize(source, RefreshMode.OBSERVATIONAL) } }
-            LocalPlaybackFixture.configuration = LocalPlaybackFixture.Configuration(server.source, database)
+            val owner = PlaybackFixtureOwner(context)
+            owner.install(LocalPlaybackFixture.Configuration(server.source, database))
             try { test(server) } finally {
-                onMain { context.stopService(android.content.Intent(context, ArchivePlaybackService::class.java)) }
-                instrumentation.waitForIdleSync()
-                LocalPlaybackFixture.configuration = null
-                val personal = libraryNameForTest(database)
-                runBlocking { PersonalLibraries.takeForTest(personal)?.close() }
-                context.deleteDatabase(personal)
-                context.deleteDatabase(database)
-                appearance.set(previous)
+                try { owner.closeAndDelete(database) } finally { appearance.set(previous) }
             }
         }
     }

@@ -3,7 +3,6 @@ package pl.prplus.archive.playback
 import android.Manifest
 import android.app.Notification
 import android.app.NotificationManager
-import android.content.ComponentName
 import android.content.Context
 import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
@@ -36,13 +35,16 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionError
-import androidx.media3.session.SessionToken
+import androidx.media3.session.SessionResult
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.google.common.util.concurrent.SettableFuture
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -64,7 +66,10 @@ import pl.prplus.archive.saveUiScreenshot
 import pl.prplus.archive.library.PersonalLibraries
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 
 @RunWith(AndroidJUnit4::class)
 @OptIn(UnstableApi::class)
@@ -80,7 +85,8 @@ class PlaybackServiceUiTest {
             fixture.mode = LoopbackMp3.Mode.NO_RANGE
             seed(context, database)
             val destroyed = CountDownLatch(1)
-            LocalPlaybackFixture.configuration = LocalPlaybackFixture.Configuration(fixture.source, database, destroyed::countDown)
+            val owner = PlaybackFixtureOwner(context)
+            owner.install(LocalPlaybackFixture.Configuration(fixture.source, database, destroyed::countDown))
             try {
                 ActivityScenario.launch(MainActivity::class.java).use { activity ->
                     clickRow("fixture-station")
@@ -94,9 +100,7 @@ class PlaybackServiceUiTest {
                     }
                     compose.onNodeWithTag("playback-entry").assertIsEnabled()
                     assertTrue("Browsing must not fetch audio", fixture.requests.isEmpty())
-                    val token = SessionToken(context, ComponentName(context, ArchivePlaybackService::class.java))
-                    val controller = onMain { MediaController.Builder(context, token).buildAsync() }.get(8, TimeUnit.SECONDS)
-                    try {
+                    withPlaybackFixtureController(context) { controller ->
                         assertFalse(onMain { controller.isCommandAvailable(Player.COMMAND_SET_MEDIA_ITEM) })
                         assertFalse(onMain { controller.isCommandAvailable(Player.COMMAND_CHANGE_MEDIA_ITEMS) })
                         val unknown = onMain {
@@ -113,7 +117,7 @@ class PlaybackServiceUiTest {
                         compose.onNodeWithText("Źródło nie udostępnia przewijania tego nagrania.").assertIsDisplayed()
                         compose.onNodeWithTag("archive-player-seek").assertDoesNotExist()
                         saveUiScreenshot("player")
-                    } finally { onMain { controller.release() } }
+                    }
                     compose.onNodeWithTag("archive-back").performClick()
                     compose.onNodeWithTag("archive-mini-player").assertIsDisplayed()
                     tapMiniPlayerControl(activity, "archive-mini-toggle")
@@ -156,25 +160,18 @@ class PlaybackServiceUiTest {
                         } finally { ui.dropShellPermissionIdentity() }
                     } else {
                         // On API 26–28 shell identity adoption is unavailable; use the Media3 controller for controls.
-                        val control = onMain { MediaController.Builder(context, token).buildAsync() }.get(8, TimeUnit.SECONDS)
-                        try {
+                        withPlaybackFixtureController(context) { control ->
                             eventually { onMain { control.isPlaying && control.currentPosition > 650 } }
                             onMain { control.pause() }
                             eventually { onMain { !control.isPlaying } }
                             onMain { control.stop() }
                             eventually { onMain { control.currentMediaItem == null } }
-                        } finally { onMain { control.release() } }
+                        }
                     }
                     assertTrue("Platform Stop left a started service in the background", destroyed.await(8, TimeUnit.SECONDS))
                 }
             } finally {
-                onMain { context.stopService(android.content.Intent(context, ArchivePlaybackService::class.java)) }
-                instrumentation.waitForIdleSync()
-                LocalPlaybackFixture.configuration = null
-                val personalName = libraryNameForTest(database)
-                runBlocking { PersonalLibraries.takeForTest(personalName)?.close() }
-                context.deleteDatabase(personalName)
-                context.deleteDatabase(database)
+                owner.closeAndDelete(database)
             }
         }
     }
@@ -193,7 +190,8 @@ class PlaybackServiceUiTest {
             fixture.mode = LoopbackMp3.Mode.NO_RANGE
             seed(context, database)
             val destroyed = CountDownLatch(1)
-            LocalPlaybackFixture.configuration = LocalPlaybackFixture.Configuration(fixture.source, database, destroyed::countDown)
+            val owner = PlaybackFixtureOwner(context)
+            owner.install(LocalPlaybackFixture.Configuration(fixture.source, database, destroyed::countDown))
             try {
                 ActivityScenario.launch(MainActivity::class.java).use { activity ->
                     clickRow("fixture-station")
@@ -233,15 +231,84 @@ class PlaybackServiceUiTest {
                     assertTrue("Ended playback left an idle started service", destroyed.await(8, TimeUnit.SECONDS))
                 }
             } finally {
-                onMain { context.stopService(android.content.Intent(context, ArchivePlaybackService::class.java)) }
-                instrumentation.waitForIdleSync()
-                LocalPlaybackFixture.configuration = null
-                val personalName = libraryNameForTest(database)
-                runBlocking { PersonalLibraries.takeForTest(personalName)?.close() }
-                context.deleteDatabase(personalName)
-                context.deleteDatabase(database)
+                owner.closeAndDelete(database)
             }
         }
+    }
+
+    @Test
+    fun fixtureWaitsForActualServiceDestructionWhileAnotherControllerIsBound() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val database = "owned-playback-${UUID.randomUUID()}.db"
+        LoopbackMp3().use { fixture ->
+            seed(context, database)
+            val owner = PlaybackFixtureOwner(context)
+            val destroyed = CountDownLatch(1)
+            var raw: Player? = null // main thread
+            owner.install(LocalPlaybackFixture.Configuration(fixture.source, database, destroyed::countDown, observePlayer = { raw = it }))
+            val personal = PersonalLibraries.get(context, libraryNameForTest(database))
+            val episode = ArchiveId(PublicRadioArchive.NAMESPACE, "fixture-episode")
+            var connection: PlaybackFixtureController? = null
+            val stopRequested = CountDownLatch(1)
+            val teardown = FutureTask {
+                owner.stopAndAwaitDestruction(stopRequested::countDown)
+                assertEquals("Cleanup returned before the real Android onDestroy", 0L, destroyed.count)
+            }
+            try {
+                val held = ActivityScenario.launch(MainActivity::class.java).use {
+                    val control = connectPlaybackFixture(context).also { connection = it }.await()
+                    val result = onMain {
+                        control.sendCustomCommand(PLAY_EPISODE, Bundle().apply { putString(EPISODE_KEY, episode.sourceKey) })
+                    }.get(5, TimeUnit.SECONDS)
+                    assertEquals(SessionResult.RESULT_SUCCESS, result.resultCode)
+                    eventually { onMain { raw?.let { it.isPlaying && it.currentPosition > 400 } == true } }
+                    control
+                }
+                val flush = onMain { held.sendCustomCommand(FLUSH_LISTENING, Bundle.EMPTY) }.get(5, TimeUnit.SECONDS)
+                assertEquals(SessionResult.RESULT_SUCCESS, flush.resultCode)
+                val initial = checkNotNull(runBlocking { personal.history(episode) })
+                val laterPosition = maxOf(4_000L, initial.positionMs + 2_000L)
+                onMain { held.seekTo(laterPosition) }
+                eventually { onMain { raw?.let { it.isPlaying && it.currentPosition > laterPosition + 350 } == true } }
+
+                // The Activity is gone, but the external controller deliberately
+                // retains the real service past the asynchronous stop request.
+                Thread(teardown, "playback-fixture-cleanup").start()
+                assertTrue("Cleanup did not issue a stop request", stopRequested.await(5, TimeUnit.SECONDS))
+                assertThrows(TimeoutException::class.java) { teardown.get(300, TimeUnit.MILLISECONDS) }
+                assertEquals("The test controller must still own the service", 1L, destroyed.count)
+                val current = onMain { checkNotNull(LocalPlaybackFixture.configuration) }
+                val replacement = PlaybackFixtureOwner(context)
+                val rejected = assertThrows(ExecutionException::class.java) {
+                    replacement.install(LocalPlaybackFixture.Configuration(fixture.source, "replacement-$database"))
+                }
+                assertTrue(rejected.cause is IllegalStateException)
+                assertSame("Rejecting a new owner must retain the live fixture", current, onMain { LocalPlaybackFixture.configuration })
+                val beforeDestroy = checkNotNull(runBlocking { personal.history(episode) })
+                assertTrue("Later playback should not be persisted yet: $beforeDestroy", beforeDestroy.positionMs < laterPosition)
+                val beforeRelease = onMain { checkNotNull(raw).currentPosition }
+                checkNotNull(connection).close()
+                connection = null
+                teardown.get(10, TimeUnit.SECONDS)
+
+                // The worker remains open through recorder release and can drain
+                // the final snapshot before fixture data is closed or deleted.
+                val row = checkNotNull(runBlocking { personal.history(episode) })
+                assertTrue("Expected final snapshot at raw $beforeRelease ms; before=$beforeDestroy after=$row",
+                    row.positionMs >= beforeRelease - 250 && row.positionMs >= laterPosition)
+            } finally {
+                try { connection?.close() } finally { owner.closeAndDelete(database) }
+            }
+        }
+    }
+
+    @Test
+    fun timedOutMediaControllerAcquisitionCancelsTheOwnedFuture() {
+        val pending = SettableFuture.create<MediaController>()
+        assertThrows(TimeoutException::class.java) {
+            PlaybackFixtureController(pending).use { it.await(timeoutMs = 0) }
+        }
+        assertTrue("Media3 releaseFuture must cancel the still-pending connection", pending.isCancelled)
     }
 
     private fun platformStop(context: Context) {
@@ -257,13 +324,9 @@ class PlaybackServiceUiTest {
                 automation.dropShellPermissionIdentity()
             }
         } else {
-            val token = SessionToken(context, ComponentName(context, ArchivePlaybackService::class.java))
-            val controller = onMain { MediaController.Builder(context, token).buildAsync() }.get(8, TimeUnit.SECONDS)
-            try {
+            withPlaybackFixtureController(context) { controller ->
                 onMain { controller.stop() }
                 eventually { onMain { controller.currentMediaItem == null } }
-            } finally {
-                onMain { controller.release() }
             }
         }
     }

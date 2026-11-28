@@ -14,6 +14,7 @@ internal object LocalPlaybackFixture {
         val onServiceDestroyed: () -> Unit = {},
         val beforeCatalogueLookup: suspend (ArchiveId) -> Unit = {},
         val observePlayer: (Player) -> Unit = {},
+        val onServiceCreated: () -> Unit = {},
     )
 
     @Volatile
@@ -26,8 +27,11 @@ internal fun openAppArchive(context: Context): ArchiveRepository =
     LocalPlaybackFixture.configuration?.let { ArchiveRepository(context, it.databaseName) } ?: ArchiveRepository(context)
 
 
-internal fun capturePlaybackServiceDestroyObserver(): () -> Unit =
-    LocalPlaybackFixture.configuration?.onServiceDestroyed ?: {}
+internal fun capturePlaybackServiceDestroyObserver(): () -> Unit {
+    val fixture = LocalPlaybackFixture.configuration ?: return {}
+    fixture.onServiceCreated()
+    return fixture.onServiceDestroyed
+}
 
 internal fun libraryNameForTest(databaseName: String) = "$databaseName-personal"
 
