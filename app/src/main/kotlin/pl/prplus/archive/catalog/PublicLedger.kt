@@ -128,14 +128,25 @@ internal object PublicLedger {
             SELECT 1 FROM public_page p WHERE p.station=public_repair.station
             AND p.category=public_repair.category AND p.category!=0 AND p.$gap
         )""")
+        val structuralTail = """EXISTS (SELECT 1 FROM public_page tail
+            WHERE tail.station=public_page.station AND tail.category=public_page.category AND tail.page>1
+            AND tail.outcome IN ('INVALID_METADATA','COVERAGE_MISMATCH','REVISION_CHANGED'))"""
+        // A migrated anchor can have a previous denominator but no stored membership.
+        // In this explicit structural replay, previously verified siblings cannot be
+        // tied to the new anchor. Reopen those siblings now, without touching unrelated
+        // lanes or the normal migration's tail-first work order.
+        db.execSQL("""UPDATE public_page SET outcome=NULL WHERE category!=0 AND page>1 AND outcome='OK'
+            AND EXISTS (SELECT 1 FROM public_page anchor
+                JOIN public_lane l ON l.station=anchor.station AND l.category=anchor.category
+                WHERE anchor.station=public_page.station AND anchor.category=public_page.category
+                AND anchor.page=1 AND anchor.outcome IN ('OK','LEGACY') AND l.reported IS NOT NULL)
+            AND NOT EXISTS (SELECT 1 FROM public_seen first
+                WHERE first.station=public_page.station AND first.category=public_page.category AND first.page=1)
+            AND $structuralTail""")
         // A structural tail failure can mean the broadcaster shortened the listing.
-        // Confirm the current total exactly once via that programme's first page before
-        // retrying the tail. Preserve successful pages of all unrelated programmes and
-        // skip this extra read for transient failures such as a timeout.
+        // Confirm the current total once via only the affected programme's first page.
         db.execSQL("""UPDATE public_page SET outcome=NULL WHERE category!=0 AND page=1 AND outcome IN ('OK','LEGACY')
-            AND EXISTS (SELECT 1 FROM public_page tail WHERE tail.station=public_page.station
-                AND tail.category=public_page.category AND tail.page>1
-                AND tail.outcome IN ('INVALID_METADATA','COVERAGE_MISMATCH','REVISION_CHANGED'))""")
+            AND $structuralTail""")
         db.execSQL("UPDATE public_page SET outcome=NULL WHERE category!=0 AND $gap")
     }
 
@@ -229,11 +240,19 @@ internal object PublicLedger {
                     "SELECT article FROM public_seen WHERE station=? AND category=? AND page=1", key,
                 ).use { rows -> buildSet { while (rows.moveToNext()) add(rows.getString(0)) } } else emptySet()
                 val changedFirstPage = previousFirstPage.isNotEmpty() && previousFirstPage != ids.toSet()
+                // The v4 cursor proves which offset to try first, not that accepting a
+                // later first page certifies previously observed siblings. Bind this anchor
+                // once, then reconcile only its own lane if those siblings need proof.
+                val boundAfterVerifiedSibling = t.page == 1 && previousTotal != null &&
+                    previousFirstPage.isEmpty() && db.rawQuery("""SELECT 1 FROM public_page
+                        WHERE station=? AND category=? AND page>1 AND outcome='OK' LIMIT 1""",
+                        key,
+                    ).use { it.moveToFirst() }
                 val overlaps = ids.isNotEmpty() && db.rawQuery("""SELECT 1 FROM public_seen s
                     JOIN public_page p USING(station,category,page) WHERE s.station=? AND s.category=?
                     AND s.page!=? AND p.outcome='OK' AND s.article IN (${ids.joinToString(",") { "?" }})
                     LIMIT 1""",arrayOf(*key,t.page.toString(),*ids.toTypedArray())).use { it.moveToFirst() }
-                if (changed || changedFirstPage || overlaps || ids.size != receipt.articles.size) {
+                if (changed || changedFirstPage || boundAfterVerifiedSibling || overlaps || ids.size != receipt.articles.size) {
                     val attempts = db.rawQuery("SELECT attempts FROM public_repair WHERE station=? AND category=?",key).use {
                         if (it.moveToFirst()) it.getInt(0) else 0
                     }

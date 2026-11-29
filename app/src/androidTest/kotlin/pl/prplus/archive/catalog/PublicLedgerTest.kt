@@ -200,6 +200,71 @@ class PublicLedgerTest {
         Unit
     }
 
+    @Test fun unboundMigratedAnchorRevalidatesAOnceVerifiedSiblingInStructuralRecovery() = runBlocking {
+        for (bindAutomatically in listOf(false, true)) {
+            checkUnboundMigratedAnchor(bindAutomatically, structuralGap = true)
+        }
+    }
+
+    @Test fun normalMigrationCannotCertifyDisjointSameTotalOffsetsWithoutBindingTheAnchor() = runBlocking {
+        checkUnboundMigratedAnchor(bindAutomatically = true, structuralGap = false)
+    }
+
+    private suspend fun checkUnboundMigratedAnchor(bindAutomatically: Boolean, structuralGap: Boolean) {
+        val name = "episode-gap-v4-unbound-${UUID.randomUUID()}.db"
+        val target = path("dwojka",755)
+        val configured = sites.filter { it.id == "dwojka" }
+        val callOrder = mutableListOf<String>()
+        var replaced = false
+        val source = PublicRadioArchive.withTransport(PublicCatalogueTransport { url,_ ->
+            callOrder += url
+            if (url == "$target?page=3" && !replaced && structuralGap) "<html>missing third page</html>" else {
+                val page = url.substringAfter("?page=","1").toInt()
+                val start = (page-1)*10+1
+                val rows = (start..minOf(start+9,23)).joinToString(",") {
+                    val id = it + if (replaced) 100 else 0
+                    """{"articleId":$id,"title":"episode $id"}"""
+                }
+                document(url,"""{"antenna":"dwojka","categoryId":755,"total":23,"showName":"Programme","showEpisodes":[$rows]}""")
+            }
+        },configured,clock)
+        val link = checkNotNull(source.previewLink("https://www.polskieradio.pl$target"))
+        try {
+            ArchiveRepository(context,name,clock).use { repo ->
+                repo.synchronize(source.linkSource(link),RefreshMode.OBSERVATIONAL,maxPages=1)
+            }
+            SQLiteDatabase.openDatabase(context.getDatabasePath(name).path,null,SQLiteDatabase.OPEN_READWRITE).use { db ->
+                for (table in listOf("public_directory_listing","public_seen","public_repair","public_page","public_lane")) {
+                    db.execSQL("DROP TABLE $table")
+                }
+                db.version=4
+            }
+            callOrder.clear()
+            ArchiveRepository(context,name,clock).use { repo ->
+                repeat(2) { source.refreshEpisodes(repo) }
+                assertEquals(listOf("$target?page=2","$target?page=3"),callOrder)
+                val previous = source.programmeStatus(repo,link)
+                assertEquals(1,previous.inventory?.legacyPages)
+                assertEquals(if (structuralGap) 1 else 2,previous.inventory?.observedPages)
+                assertEquals(if (structuralGap) 1 else 0,previous.inventory?.gaps)
+                replaced = true
+                if (bindAutomatically) {
+                    source.refreshEpisodes(repo) // A legacy prefix is selected after pending tails.
+                    assertEquals(listOf("$target?page=2","$target?page=3",target),callOrder)
+                    assertEquals(0,source.programmeStatus(repo,link).inventory?.legacyPages)
+                    assertTrue(source.hasEpisodeWork(repo))
+                }
+                source.prepareEpisodeGaps(repo)
+                repeat(if (bindAutomatically) 2 else 3) { source.refreshEpisodes(repo) }
+                assertEquals(listOf("$target?page=2","$target?page=3",target,"$target?page=2","$target?page=3"),callOrder)
+                assertFalse(source.hasEpisodeWork(repo))
+                assertEquals(3,source.programmeStatus(repo,link).inventory?.observedPages)
+                assertNotNull(repo.entry(EntryKey(EntryKind.EPISODE,ArchiveId(source.namespace,"dwojka:755:111"))))
+                assertNotNull(repo.entry(EntryKey(EntryKind.EPISODE,ArchiveId(source.namespace,"dwojka:755:11"))))
+            }
+        } finally { context.deleteDatabase(name) }
+    }
+
     @Test fun changedFirstPageMembershipReconcilesTheSameTotalOnlyInItsOwnLane() = runBlocking {
         val name = "episode-gap-disjoint-offsets-${UUID.randomUUID()}.db"
         val target = path("dwojka",755)
@@ -576,7 +641,10 @@ class PublicLedgerTest {
                 assertTrue(calls.isEmpty())
                 upgraded.refreshProgramme(repo,link,false)
                 assertEquals(listOf(link.programme.path+"?page=4"),calls)
-                val finished=upgraded.importLink(repo,"https://www.polskieradio.pl"+link.programme.path,40)
+                var finished=upgraded.importLink(repo,"https://www.polskieradio.pl"+link.programme.path,40)
+                // Binding an unproven migrated anchor may reopen its observed siblings.
+                // A second bounded call continues the same attempt, not a full reset.
+                if (finished.checkpoint != null) finished=upgraded.importLink(repo,"https://www.polskieradio.pl"+link.programme.path,40)
                 assertEquals(1,finished.inventory!!.completed)
                 assertEquals(0,finished.inventory!!.legacyPages)
                 assertTrue(calls.contains(link.programme.path))

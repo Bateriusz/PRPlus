@@ -41,7 +41,9 @@ installed. No verified external decoder trace was available for that report.
 3. Local list paging just displays saved rows. Source paging registers fresh stable article IDs and
    search terms atomically with SQLite page receipts. SQLite schema v6 added a station/category ledger
    and per-page outcomes. Schema v7 preserves them and adds the last directory receipt membership for precise launch-attempt counts. Categories, not mutable station array indexes or file UUIDs, are lanes.
-   Partial verified v4 direct checkpoints resume at the next page and then verify earlier page membership before showing completion. Ambiguous old global positions
+   Partial verified v4 direct checkpoints resume at the next page. When the first-page membership is finally bound, already
+   observed sibling pages are rechecked once in that programme before showing
+   completion; a next-page cursor alone cannot prove one consistent observation. Ambiguous old global positions
    are re-observed rather than guessed. Existing search, personal library, favourites, history and
    listening positions are not rebuilt or removed. An observed page-total shrink retires invalid
    page *tickets*, not archived rows, so retained unique counts can exceed today's published total.
