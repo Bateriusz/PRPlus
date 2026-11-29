@@ -177,7 +177,7 @@ timeout --kill-after=20s 12m "${gradle[@]}" \
 phase=ui-evidence
 mkdir -p "$root/ui-screenshots"
 missing=0
-for image in home link-preview programme-complete player mini-player \
+for image in home link-preview programme-complete selected-programme-source player mini-player \
     redesign-home-active redesign-catalogue redesign-catalogue-restored redesign-search-initial redesign-search-results \
     redesign-programme redesign-favourites redesign-history redesign-full-player redesign-partial redesign-light \
     artwork-home artwork-catalogue artwork-mini artwork-full artwork-dread-full artwork-fallback artwork-light; do

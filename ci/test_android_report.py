@@ -99,7 +99,7 @@ class EvidenceGate(unittest.TestCase):
         self.assertTrue((self.evidence / "junit-xml/TEST-device.xml").is_file())
         self.assertNotIn("failed_test=", result.stdout)
 
-    def test_success_requires_three_valid_png_containers(self):
+    def test_success_requires_each_ui_image_including_the_one_tap_result(self):
         self.xml_case()
         directory = self.evidence / "ui-screenshots"
         directory.mkdir()
@@ -113,6 +113,12 @@ class EvidenceGate(unittest.TestCase):
                chunk(b"IDAT", zlib.compress(b"\x00\x00\x00\x00")) + chunk(b"IEND", b""))
         for name in ("home.png", "link-preview.png", "programme-complete.png", "player.png", "mini-player.png"):
             (directory / name).write_bytes(png)
+        # The other valid frames cannot substitute for the selected-programme result.
+        self.assertNotEqual(self.report(0, "finished").returncode, 0)
+        selected = directory / "selected-programme-source.png"
+        selected.write_bytes(png[:-1])
+        self.assertNotEqual(self.report(0, "finished").returncode, 0)
+        selected.write_bytes(png)
         self.assertEqual(self.report(0, "finished").returncode, 0)
         (directory / "home.png").write_bytes(png[:-1])
         self.assertNotEqual(self.report(0, "finished").returncode, 0)
