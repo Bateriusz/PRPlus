@@ -108,8 +108,11 @@ internal object PublicCatalogueHtml {
             }
         }
         val title = listing.requiredText("showName", scoped = true)
-        val artwork = PublicArtwork.unique(PublicArtwork.images(html)[title].orEmpty())
-            ?: programmeArtwork(listing)
+        // The observed broadcaster listing supplies image alongside categoryId,
+        // antenna, showName and total. Prefer the identity-bound record to HTML
+        // images that happen to have matching alt text.
+        val artwork = programmeArtwork(listing)
+            ?: PublicArtwork.unique(PublicArtwork.images(html)[title].orEmpty())
         return PublicEpisodePage(title, total, decorated, artwork)
     }
 

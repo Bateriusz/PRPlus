@@ -54,6 +54,39 @@ class PublicArtworkTest {
         assertNull(listing.episodes.single().provenance?.artworkRef)
     }
 
+    @Test fun observedWiernikFlightShapeSelectsProgrammeImageFromCompletedListing() {
+        // Minimal synthetic reproduction of the owner-supplied 2026-11-29 HTML.
+        // Keep the observed programme identity, total and public artwork URL;
+        // use synthetic episode IDs/titles and no broadcaster audio or image bytes.
+        val title = "Rocka klasyka według Wiernika"
+        val path = "/trojka/audycje/rocka-klasyka-wedlug-wiernika,9101"
+        val cover = "https://static.prsa.pl/images/b3753a66-dcc5-4410-8bf9-807c78f078ce.file?format=700"
+        val unrelated = "https://static.prsa.pl/images/$other.file?format=700"
+        val station = PublicStationDirectory("trojka", "Trójka")
+        val programme = PublicProgrammeLink(9101, path, title)
+        val rows = (1..10).joinToString(",") { n ->
+            """{"articleId":$n,"title":"Synthetic episode $n","sounds":[]}"""
+        }
+        val fallback = """{"showEpisodes":[],"variant":"radioShow","image":"$cover","antenna":"trojka","categoryId":9101,"showName":"$title","loading":true}"""
+        val listing = """{"showEpisodes":[$rows],"variant":"radioShow","image":"$cover","antenna":"trojka","categoryId":9101,"showName":"$title","total":312}"""
+        val parts = path.split('/').joinToString(",") { JsonPrimitive(it).toString() }
+        val shell = "0:{\"urlParts\":[$parts]}\n"
+        val pending = "7:[\"$\",\"div\",null,{\"fallback\":[\"$\",\"\$L38\",null,$fallback]}]\n"
+        val completed = "39:[\"$\",\"\$L38\",null,$listing]\n"
+        val markup = """<head><meta property="og:image" content="$cover"><meta name="twitter:image" content="https://www.polskieradio.pl/images2/og-image.png"></head>
+            <img alt="$title" src="$unrelated">"""
+        val html = markup + listOf(shell, pending, completed).joinToString("") {
+            "<script>self.__next_f.push([1," + JsonPrimitive(it) + "])</script>"
+        }
+        val result = PublicCatalogueHtml.episodes(html, station, programme, 1)
+        assertEquals(312, result.reportedTotal)
+        assertEquals(10, result.episodes.size)
+        assertEquals(title, result.showName)
+        assertEquals("pr-art:/images/b3753a66-dcc5-4410-8bf9-807c78f078ce.file:700", result.artworkRef)
+        assertEquals(cover, PublicArtwork.url(result.artworkRef))
+        assertTrue(result.episodes.all { it.programme.sourceKey == "trojka:9101" && it.provenance?.artworkRef == null })
+    }
+
     private fun document(path: String, payload: String, markup: String): String {
         val parts = path.split('/').joinToString(",") { JsonPrimitive(it).toString() }
         val stream = "0:{\"urlParts\":[$parts]}\n1:$payload\n"

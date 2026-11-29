@@ -25,10 +25,16 @@ no cookies, credentials, redirects or persistent image cache. Unavailable
 or unrecognized source artwork uses the original local cover. Leaving a screen
 or foreground cancels its pending image request. No audio policy changes.
 
-The exact current Wiernik programme page HTML could not be retrieved in the
-authoring environment. Image declarations and the Next image wrapper have
-synthetic tests; verify actual source image mapping for Wiernik, Dread and
-other stations using the reviewed APK before acceptance. The source image's
+The owner supplied the Wiernik programme HTML on 2026-11-29. Its completed
+Flight listing contains antenna trojka, categoryId 9101, showName, total 312,
+ten episode rows and a programme-level image:
+`https://static.prsa.pl/images/b3753a66-dcc5-4410-8bf9-807c78f078ce.file?format=700`.
+The loading placeholder has the same image but no total. Both header images
+and og:image agree with the completed listing. Prefer the identity-bound
+listing image over title-matched HTML images. A minimized synthetic regression
+reproduces this structure without copying the complete publisher HTML or any
+image/audio bytes. Verify actual image loading for Wiernik, Dread and other
+stations using the reviewed APK before acceptance. The source image's
 rights/credits and authorization for public distribution remain a PRP-8
 release gate, separate from private owner testing. Public availability alone
 does not establish redistribution permission.

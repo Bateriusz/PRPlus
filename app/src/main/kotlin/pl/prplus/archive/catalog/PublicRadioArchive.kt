@@ -221,7 +221,7 @@ class PublicRadioArchive private constructor(
                 val listing = PublicCatalogueHtml.episodes(transport.read(path, clock), link.station, link.programme, cursor.page)
                 confirmSameTotal(cursor.reportedTotal, listing.reportedTotal)
                 val entries = if (cursor.page == 1) {
-                    base + checkNotNull(link.programme.copy(title = listing.showName, artworkRef = listing.artworkRef ?: programme.artworkRef).entry(link.station)) + listing.episodes
+                    base + checkNotNull(link.programme.copy(title = listing.showName, artworkRef = listing.artworkRef ?: link.programme.artworkRef).entry(link.station)) + listing.episodes
                 } else listing.episodes
                 val next = if (cursor.page * EPISODES_PER_PAGE < listing.reportedTotal) {
                     DirectProgrammeCursor(cursor.page + 1, listing.reportedTotal).encode()
