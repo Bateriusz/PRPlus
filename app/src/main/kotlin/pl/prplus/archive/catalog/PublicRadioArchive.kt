@@ -57,6 +57,9 @@ class PublicRadioArchive private constructor(
     internal suspend fun refreshEpisodes(repository: ArchiveRepository): IndexStatus =
         advance(repository, null, 1, false, PublicWorkPartition.EPISODES)
 
+    internal suspend fun prepareEpisodeGaps(repository: ArchiveRepository) =
+        repository.publicIndex { prepareEpisodeGaps() }
+
     internal suspend fun hasEpisodeWork(repository: ArchiveRepository): Boolean =
         repository.publicIndex { hasEpisodeWork() }
 

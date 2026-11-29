@@ -436,6 +436,8 @@ internal class ArchiveDatabase(context: Context, name: String?) :
     internal fun directoryObservation(directoryCount: Int, now: Instant): DirectoryObservation =
         transaction { db -> PublicLedger.directoryObservation(db, publicStatus(null, now), directoryCount) }
 
+    internal fun prepareEpisodeGaps() = transaction(PublicLedger::prepareEpisodeGaps)
+
     internal fun hasEpisodeWork(): Boolean = readableDatabase.rawQuery(
         "SELECT 1 FROM public_page WHERE category!=0 AND (outcome IS NULL OR outcome='LEGACY') LIMIT 1", null,
     ).use { it.moveToFirst() }

@@ -16,7 +16,10 @@ installed. No verified external decoder trace was available for that report.
    audio. A 20-second startup budget, **Przejdź do zapisanego katalogu** or
    Android Back moves directly to the browsable cache/fallback. Failed or
    deferred directories remain visible as partial and offer retry. App
-   startup does not clear cached rows. A cold Sharesheet link opens a local
+   startup does not clear cached rows. Explicit recovery retries failed
+   directories and any known episode gaps, even if another directory remains
+   unavailable; successful episode pages are retained unless existing publisher
+   reconciliation detects a changed listing. A cold Sharesheet link opens a local
    preview instead; a link delivered during startup is preserved, and the
    episode phase waits until the preview is dismissed/confirmed. Merely
    opening a preview never starts an import or playback.

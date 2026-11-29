@@ -417,6 +417,9 @@ internal class ArchiveBrowserModel(
                     }
                 }
             }
+            // A malformed directory must not mask the user's request to retry an
+            // independent, already known episode gap. Leave successful pages intact.
+            if (done) data.prepareEpisodeGaps()
             autoEpisodesPending = done
             saved[STARTUP_RECOVERY] = !done || gaps
             _state.update { it.copy(startupRecovery = !done || gaps) }

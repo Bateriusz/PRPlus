@@ -238,6 +238,37 @@ class StartupCatalogueUiTest {
         }
     }
 
+    @Test fun retryRecoversIndependentFailedEpisodeEvenWhenAStationDirectoryStaysMalformed() {
+        val calls = CopyOnWriteArrayList<String>()
+        val episodeRecovered = AtomicBoolean(false)
+        val blockedDirectory = stations.first().path
+        val failedEpisode = "${programme("dwojka")}?page=2"
+        val source = fixture { path ->
+            calls += path
+            when {
+                path == blockedDirectory -> "<html>missing station listing</html>"
+                path == failedEpisode && !episodeRecovered.get() -> "<html>missing episode listing</html>"
+                else -> markup(path)
+            }
+        }
+        withActivityFixture(source) { db, audio ->
+            ActivityScenario.launch<MainActivity>(launcher()).use {
+                ArchiveRepository(context, db).use { repo ->
+                    ui.waitUntil(10_000) { calls.size == 19 && runBlocking { source.catalogueStatus(repo).checkpoint == null } }
+                    assertEquals(2, runBlocking { source.catalogueStatus(repo).inventory?.gaps })
+                    episodeRecovered.set(true)
+                    ui.onNodeWithTag("archive-screen").performScrollToNode(hasTestTag("archive-recover-index"))
+                    ui.onNodeWithTag("archive-recover-index").performClick()
+                    val programme = ArchiveId(PublicRadioArchive.NAMESPACE, "dwojka:7")
+                    ui.waitUntil(10_000) { runBlocking { repo.programmeEpisodeCount(programme) == 12L } }
+                    assertEquals(listOf(blockedDirectory, failedEpisode), calls.drop(19))
+                    assertEquals(1, runBlocking { source.catalogueStatus(repo).inventory?.gaps })
+                    assertTrue(audio.requests.isEmpty())
+                }
+            }
+        }
+    }
+
     private fun withActivityFixture(source: PublicRadioArchive, test: (String, LoopbackMp3) -> Unit) {
         val db = "startup-catalogue-${UUID.randomUUID()}.db"
         val owner = PlaybackFixtureOwner(context)

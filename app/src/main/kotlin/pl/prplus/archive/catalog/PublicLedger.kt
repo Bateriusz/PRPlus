@@ -121,6 +121,16 @@ internal object PublicLedger {
         db.execSQL("UPDATE public_page SET outcome=NULL WHERE category=0$filter")
     }
 
+    /** Explicit startup recovery also reopens failed episode tickets, never successful siblings. */
+    fun prepareEpisodeGaps(db: SQLiteDatabase) {
+        val gap = "outcome NOT IN ('LEGACY','OK')"
+        db.execSQL("""DELETE FROM public_repair WHERE EXISTS (
+            SELECT 1 FROM public_page p WHERE p.station=public_repair.station
+            AND p.category=public_repair.category AND p.category!=0 AND p.$gap
+        )""")
+        db.execSQL("UPDATE public_page SET outcome=NULL WHERE category!=0 AND $gap")
+    }
+
     fun choose(
         db: SQLiteDatabase, directories: List<PublicStationDirectory>, selected: PublicCatalogueLink?, restart: Boolean,
         partition: PublicWorkPartition = PublicWorkPartition.ALL,

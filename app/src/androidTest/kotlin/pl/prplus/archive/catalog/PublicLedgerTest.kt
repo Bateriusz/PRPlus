@@ -88,6 +88,40 @@ class PublicLedgerTest {
         Unit
     }
 
+    @Test fun episodeGapRecoveryDoesNotResetSuccessfulPagesOrTheIndependentDirectoryGap() = runBlocking {
+        val name = "episode-gap-recovery-${UUID.randomUUID()}.db"
+        val calls = mutableListOf<String>()
+        val targetPath = "${path("dwojka",755)}?page=2"
+        var episodeFails = true
+        val source = PublicRadioArchive.withTransport(PublicCatalogueTransport { url,_ ->
+            calls += url
+            when {
+                url == "/chopin/audycje" || (url == targetPath && episodeFails) -> "<html>malformed publisher markup</html>"
+                else -> catalogue(url)
+            }
+        },sites,clock)
+        try {
+            ArchiveRepository(context,name,clock).use { repo ->
+                source.prepareDirectories(repo)
+                repeat(sites.size) { source.refreshDirectory(repo,newAttempt=false) }
+                repeat(100) { if (source.hasEpisodeWork(repo)) source.refreshEpisodes(repo) }
+                assertEquals(2,source.catalogueStatus(repo).inventory?.gaps)
+                val priorRequests = calls.size
+                episodeFails = false
+                source.prepareDirectories(repo,gapsOnly=true)
+                val retryDirectory = source.refreshDirectory(repo,newAttempt=false)
+                assertEquals(1,retryDirectory.directoryGaps)
+                source.prepareEpisodeGaps(repo)
+                assertTrue(source.hasEpisodeWork(repo))
+                assertEquals(1,source.refreshEpisodes(repo).inventory?.gaps)
+                assertEquals(listOf("/chopin/audycje",targetPath),calls.drop(priorRequests))
+                assertEquals(22L,repo.programmeEpisodeCount(ArchiveId(source.namespace,"dwojka:755")))
+                assertFalse(source.hasEpisodeWork(repo))
+            }
+        } finally { context.deleteDatabase(name) }
+        Unit
+    }
+
     @Test fun backoffAndAuthorizationApplyBeforeEpisodePartitionCanRequestAnything() = runBlocking {
         for (reason in listOf(SourceFailure.RATE_LIMITED,SourceFailure.TEMPORARILY_UNAVAILABLE,SourceFailure.NOT_AUTHORIZED)) {
             val name = "directory-stop-${UUID.randomUUID()}.db"
