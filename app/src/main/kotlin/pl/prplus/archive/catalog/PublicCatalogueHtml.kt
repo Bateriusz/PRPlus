@@ -49,7 +49,8 @@ internal object PublicCatalogueHtml {
         val supplemental = station.historicalLinks.map { link ->
             val match = PROGRAMME_LINK.matchEntire(link) ?: malformedPublicCatalogue()
             if (match.groupValues[1] != station.id) malformedPublicCatalogue()
-            PublicProgrammeLink(match.groupValues[3].toInt(), link)
+            val category = match.groupValues[3].toInt()
+            PublicProgrammeLink(category, link, station.historicalTitles[category], supplemental = true)
         }.associateUniquelyByCategory()
         // Fetch documented historical imports first, then traverse all discovered
         // programmes. Wiernik is a source gap supplement, not a search allowlist.

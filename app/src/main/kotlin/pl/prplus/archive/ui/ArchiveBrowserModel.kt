@@ -155,7 +155,7 @@ internal class ArchiveBrowserModel(
 
     private var listJob: Job? = null
     private var homeLibraryJob: Job? = null
-    private var homeEpisodes: List<ArchiveRow>? = null
+    private var homeProgrammes: List<ArchiveRow>? = null
     private var workJob: Job? = null
 
     // Ephemeral consent only. Recreating the ViewModel never starts a network session.
@@ -651,7 +651,7 @@ internal class ArchiveBrowserModel(
 
     private fun showRoute() {
         homeLibraryJob?.cancel()
-        homeEpisodes = null
+        homeProgrammes = null
         saved["$ROUTES:${tab.name}"] = ArrayList(stack.map(ArchiveRoute::key))
         _state.update {
             it.copy(
@@ -708,7 +708,7 @@ internal class ArchiveBrowserModel(
                 val history = if (key?.kind == EntryKind.EPISODE) {
                     readLibrary<ListeningHistory?>(null, ::failed) { it.history(key.id) }
                 } else null
-                val home = if (route == ArchiveRoute.Home) data.rows(EntryKind.EPISODE, null, SHELF_LIMIT, 0) else null
+                val home = if (route == ArchiveRoute.Home) data.rows(EntryKind.PROGRAMME, null, SHELF_LIMIT, 0) else null
                 val shelves = when (route) {
                     ArchiveRoute.Home -> shelvesForArchive(checkNotNull(home))
                     ArchiveRoute.Catalogue -> {
@@ -717,7 +717,7 @@ internal class ArchiveBrowserModel(
                     }
                     else -> ArchiveShelves()
                 }
-                if (home != null) homeEpisodes = home
+                if (home != null) homeProgrammes = home
                 _state.update {
                     it.copy(
                         status = if (it.work == ArchiveWork.DISCOVERY) it.status ?: status else status, detail = detail,
@@ -742,13 +742,10 @@ internal class ArchiveBrowserModel(
         }
     }
 
-    private fun shelvesForArchive(episodes: List<ArchiveRow>) = ArchiveShelves(
-        recent = episodes.filter { (it.entry as Episode).broadcastTime != null },
-        featured = episodes.firstOrNull { it.hasMp3 } ?: episodes.firstOrNull(),
-    )
+    private fun shelvesForArchive(programmes: List<ArchiveRow>) = ArchiveShelves(programmes = programmes)
 
     private fun reloadHomeLibrary() {
-        val archive = homeEpisodes ?: return
+        val archive = homeProgrammes ?: return
         if (!hasLibrary) return
         homeLibraryJob?.cancel()
         homeLibraryJob = viewModelScope.launch {
@@ -761,7 +758,7 @@ internal class ArchiveBrowserModel(
                         row.history?.let { !it.completed && it.positionMs > 0 } == true }
             }
             val favourites = readLibrary(emptyList(), { failed = true }) { personalRows(it, ArchiveRoute.Favourites, SHELF_LIMIT, 0) }
-            val featured = continued.firstOrNull()?.linked ?: base.featured
+            val featured = continued.firstOrNull()?.linked
             val programme = (featured?.entry as? Episode)?.let {
                 try {
                     data.row(EntryKey(EntryKind.PROGRAMME, it.programme))?.entry as? Programme
@@ -775,7 +772,7 @@ internal class ArchiveBrowserModel(
             _state.update {
                 // A completed library query cannot populate another route or
                 // overwrite a newer local catalogue snapshot.
-                if (it.route != ArchiveRoute.Home || homeEpisodes !== archive) it else
+                if (it.route != ArchiveRoute.Home || homeProgrammes !== archive) it else
                     it.copy(shelves = base.copy(continued = continued, favourites = favourites, featured = featured,
                         featuredProgramme = programme, featuredFavourite = favourite), libraryReadError = failed, homeLibraryReady = true)
             }

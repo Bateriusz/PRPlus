@@ -92,9 +92,9 @@ class OriginalProgrammeCoverUiTest {
             owner.install(LocalPlaybackFixture.Configuration(audio.source, database))
             try {
                 ActivityScenario.launch(MainActivity::class.java).use { screen ->
-                    capture(screen, "artwork-home", wax("archive-featured"))
+                    capture(screen, "artwork-home", wax("tile:${wiernik.id.sourceKey}"))
                     chooseAppearance(Appearance.LIGHT)
-                    capture(screen, "artwork-light", wax("archive-featured"), light = true)
+                    capture(screen, "artwork-light", wax("tile:${wiernik.id.sourceKey}"), light = true)
                     chooseAppearance(Appearance.DARK)
 
                     click("archive-tab-catalogue")
@@ -120,11 +120,15 @@ class OriginalProgrammeCoverUiTest {
                     click("archive-tab-history")
                     assertCover(wax("personal:${namespace.value}:${nextWiernik.id.sourceKey}"))
                     click("archive-tab-home")
-                    scrollTo("featured-play")
+                    scrollTo("tile:${wiernik.id.sourceKey}")
+                    click("tile:${wiernik.id.sourceKey}")
+                    scrollTo("row:${first.id.sourceKey}")
+                    click("row:${first.id.sourceKey}")
+                    scrollTo("playback-entry")
                     assertTrue("Browsing covers does not request audio", audio.requests.isEmpty())
 
                     withPlaybackFixtureController(context) { player ->
-                        click("featured-play")
+                        click("playback-entry")
                         eventually { onMain { player.currentMediaItem?.mediaId == first.id.sourceKey && player.isPlaying && player.currentPosition > 400L } }
                         capture(screen, "artwork-full", wax("archive-full-art"))
                         back()

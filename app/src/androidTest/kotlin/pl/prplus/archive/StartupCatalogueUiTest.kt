@@ -82,6 +82,11 @@ class StartupCatalogueUiTest {
                 ui.onNodeWithTag("archive-startup").assertDoesNotExist()
                 ui.onNodeWithTag("archive-tab-home").assertIsDisplayed()
                 ui.onNodeWithText("Indeksuj publiczny katalog").assertDoesNotExist()
+                ui.onNodeWithTag("archive-screen").performScrollToNode(hasTestTag("shelf:programmes"))
+                ui.onNodeWithTag("tile:chopin:7").assertIsDisplayed()
+                ArchiveRepository(context, db).use { repository ->
+                    assertEquals(0L, runBlocking { source.catalogueStatus(repository).counts.episodes })
+                }
                 ui.onNodeWithTag("archive-screen").performScrollToNode(hasTestTag("archive-catalogue-progress"))
                 ui.onNodeWithTag("archive-catalogue-progress").assertIsDisplayed()
                 saveUiScreenshot("startup-home-episode-index")

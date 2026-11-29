@@ -45,6 +45,36 @@ class PublicLedgerTest {
         return document(path,"""{"antenna":"$station","categoryId":$id,"total":$total,"showName":"Programme $id","showEpisodes":[$rows]}""")
     }
 
+    @Test fun knownWiernikIsSearchableBeforeAnyEpisodeRequestEvenWhenMissingFromDirectory() = runBlocking {
+        val name = "known-supplement-${UUID.randomUUID()}.db"
+        val historical = "/trojka/audycje/rocka-klasyka-wedlug-wiernika,9101"
+        val station = PublicStationDirectory("trojka", "Trójka", listOf(historical),
+            mapOf(9101 to "Rocka klasyka według Wiernika"))
+        val calls = mutableListOf<String>()
+        val source = PublicRadioArchive.withTransport(PublicCatalogueTransport { url, _ ->
+            calls += url
+            if (url == station.path) document(url,
+                """{"station":"trojka","data":[{"categoryId":7,"name":"Other"}]}""",
+                """<a href="/trojka/audycje/other,7">Other</a>""")
+            else document(url, """{"antenna":"trojka","categoryId":9101,"total":0,"showName":"Rocka klasyka według Wiernika","showEpisodes":[]}""")
+        }, listOf(station), clock)
+        try {
+            ArchiveRepository(context, name, clock).use { repo ->
+                source.prepareDirectories(repo)
+                val observation = source.refreshDirectory(repo, newAttempt = false)
+                assertEquals(0, observation.remaining)
+                assertEquals(2, observation.refreshedProgrammes)
+                assertEquals(0, observation.supplementalPending)
+                assertEquals(listOf(station.path), calls)
+                assertEquals(0L, observation.index.counts.episodes)
+                assertTrue(repo.search("Rocka klasyka wg Wiernika").any { it.id.sourceKey == "trojka:9101" })
+                source.refreshEpisodes(repo)
+                assertEquals(listOf(station.path, historical), calls)
+            }
+        } finally { context.deleteDatabase(name) }
+        Unit
+    }
+
     @Test fun directoryPhaseDoesNotSpendEpisodeWorkAndAccountsForArchivedSupplements() = runBlocking {
         val name = "directory-stage-${UUID.randomUUID()}.db"
         val supplemental = path("trojka",7100)

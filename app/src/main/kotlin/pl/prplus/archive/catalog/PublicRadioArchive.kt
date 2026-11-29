@@ -361,6 +361,11 @@ internal val PUBLIC_DIRECTORIES = listOf(
             "/trojka/audycje/rocka-klasyka-wedlug-wiernika,9101",
             "/trojka/audycje/strefa-dread,11445",
         ),
+        // Verified programme identity from the PRP-4/12 public page observations.
+        historicalTitles = mapOf(
+            9101 to "Rocka klasyka według Wiernika",
+            11445 to "Strefa Dread",
+        ),
     ),
     PublicStationDirectory("jedynka", "Jedynka"),
     PublicStationDirectory("dwojka", "Dwójka"),
@@ -384,6 +389,7 @@ internal data class PublicStationDirectory(
     val id: String,
     val title: String,
     val historicalLinks: List<String> = emptyList(),
+    val historicalTitles: Map<Int, String> = emptyMap(),
 ) {
     val path: String get() = "/$id/audycje"
     fun stationId() = ArchiveId(PublicRadioArchive.NAMESPACE, id)
@@ -395,6 +401,7 @@ internal data class PublicProgrammeLink(
     val path: String,
     val title: String? = null,
     val presenters: List<String> = emptyList(),
+    val supplemental: Boolean = false,
 ) {
     fun programmeId(station: PublicStationDirectory) = ArchiveId(
         PublicRadioArchive.NAMESPACE, "${station.id}:$category",

@@ -180,7 +180,10 @@ internal object PublicLedger {
         }
         fun next(predicate: String): PublicTicket? = db.rawQuery("""SELECT p.station,p.category,l.path,p.page FROM public_page p
             JOIN public_lane l USING(station,category) WHERE $where AND $predicate
-            ORDER BY (p.category!=0),p.page,p.station,p.category LIMIT 1""", args).use {
+            ORDER BY (p.category!=0),p.page,
+            CASE WHEN p.page=1 AND EXISTS (SELECT 1 FROM public_directory_listing d
+                WHERE d.station=p.station AND d.category=p.category AND d.supplemental=1) THEN 0 ELSE 1 END,
+            p.station,p.category LIMIT 1""", args).use {
             if (!it.moveToFirst()) null else PublicTicket(
                 directories.single { station -> station.id == it.getString(0) }, it.getInt(1), it.getString(2), it.getInt(3),
             )
@@ -208,7 +211,7 @@ internal object PublicLedger {
             if (t.category == 0) db.delete("public_directory_listing", "station=?", arrayOf(t.station.id))
             for (programme in receipt.programmes) {
                 db.execSQL("INSERT INTO public_directory_listing VALUES(?,?,?)",
-                    arrayOf<Any>(t.station.id, programme.category, if (programme.title == null) 1 else 0))
+                    arrayOf<Any>(t.station.id, programme.category, if (programme.supplemental || programme.title == null) 1 else 0))
 
                 val child = arrayOf(t.station.id, programme.category.toString())
                 admit(db,t.station.id,programme.category,programme.path)
@@ -285,7 +288,7 @@ internal object PublicLedger {
             it.moveToFirst()
             it.getInt(0) to it.getInt(1)
         }
-        val listed = db.rawQuery("""SELECT COUNT(CASE WHEN l.supplemental=0 THEN 1 END),
+        val listed = db.rawQuery("""SELECT COUNT(CASE WHEN l.supplemental=0 OR e.row_id IS NOT NULL THEN 1 END),
             COUNT(CASE WHEN l.supplemental=1 AND e.row_id IS NULL THEN 1 END)
             FROM public_directory_listing l JOIN public_page p ON p.station=l.station AND p.category=0 AND p.outcome='OK'
             LEFT JOIN archive_entry e ON e.source=? AND e.kind='PROGRAMME' AND e.source_id=l.station||':'||l.category""",

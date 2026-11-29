@@ -200,7 +200,7 @@ internal fun ArchiveBrowserScreen(
                 ArchiveRoute.Home -> mapOf(
                     "chips" to rememberLazyListState(),
                     "resume" to rememberLazyListState(),
-                    "recent" to rememberLazyListState(),
+                    "programmes" to rememberLazyListState(),
                     "favourites" to rememberLazyListState(),
                 )
                 ArchiveRoute.Catalogue -> mapOf(
@@ -226,21 +226,11 @@ internal fun ArchiveBrowserScreen(
                     if (state.rows.isNotEmpty()) item("home-station-chips") {
                         StationChips(state.rows, rails.getValue("chips")) { station -> station?.let(model::open) }
                     }
-                    state.shelves.featured?.let { row ->
-                        item("featured") {
-                            Body {
-                                FeaturedEpisode(
-                                    row,
-                                    resumed = state.shelves.continued.firstOrNull()?.id == row.key.id,
-                                    favourite = state.shelves.featuredFavourite,
-                                    open = { model.open(row) },
-                                    play = if (row.hasMp3 && player.connected && playback != null) {
-                                        { playback.play(row.key.id.sourceKey); fullPlayer = true }
-                                    } else null,
-                                    onFavourite = model::toggleFeaturedFavourite,
-                                )
-                            }
-                        }
+                    if (state.shelves.programmes.isNotEmpty()) item("home-programmes") {
+                        ArtworkShelf(
+                            stringResource(R.string.archive_programmes), "programmes", rails.getValue("programmes"),
+                            state.shelves.programmes.map { it.tile(model, it.station) },
+                        )
                     }
                     item("home-tools") {
                         Body {
@@ -255,14 +245,6 @@ internal fun ArchiveBrowserScreen(
                                 personal.linked?.let { row ->
                                     row.tile(model, personal.history?.let { formatDuration(it.positionMs / 1000) })
                                 }
-                            },
-                        )
-                    }
-                    if (state.shelves.recent.isNotEmpty()) item("home-recent") {
-                        ArtworkShelf(
-                            stringResource(R.string.archive_recent_broadcasts), "recent", rails.getValue("recent"),
-                            state.shelves.recent.map { row ->
-                                row.tile(model, (row.entry as Episode).broadcastTime?.local?.let(::formatLocal))
                             },
                         )
                     }

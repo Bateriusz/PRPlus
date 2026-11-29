@@ -195,8 +195,7 @@ class ArchiveRedesignUiTest {
         try {
             ActivityScenario.launch(MainActivity::class.java).use { activity ->
                 withPlaybackFixtureController(context) { control ->
-                    scrollTag("featured-play")
-                    tapChecked(activity, "featured-play")
+                    openFirstArchiveEpisode(activity)
                     eventually { server.requests.isNotEmpty() && onMain { control.playbackState == Player.STATE_BUFFERING } }
                     ui.onNodeWithTag("archive-back").performClick()
                     ui.onNodeWithText(context.getString(R.string.player_buffering), useUnmergedTree = true).assertIsDisplayed()
@@ -217,6 +216,7 @@ class ArchiveRedesignUiTest {
                     val savedTitle = ui.onNodeWithTag("archive-mini-time", useUnmergedTree = true).fetchSemanticsNode()
                         .config[SemanticsProperties.Text].single().text
                     assertTrue("Elapsed/total comes from actual audio: $savedTitle", savedTitle.matches(Regex("0:[0-9]{2} / 0:14")))
+                    repeat(3) { ui.onNodeWithTag("archive-back").performClick() }
                     ui.onNodeWithTag("archive-screen").performScrollToIndex(0)
                     saveUiScreenshot("redesign-home-active")
 
@@ -274,8 +274,7 @@ class ArchiveRedesignUiTest {
         server.mode = LoopbackMp3.Mode.GONE
         ActivityScenario.launch(MainActivity::class.java).use { activity ->
             withPlaybackFixtureController(context) { control ->
-                scrollTag("featured-play")
-                tapChecked(activity, "featured-play")
+                openFirstArchiveEpisode(activity)
                 eventually { onMain { control.playerError != null } }
                 val unavailable = context.getString(R.string.player_unavailable)
                 ui.onNodeWithText(unavailable).assertIsDisplayed()
@@ -344,8 +343,7 @@ class ArchiveRedesignUiTest {
                 }
                 tapChecked(activity, "archive-tab-catalogue")
                 tapChecked(activity, "archive-tab-home")
-                scrollTag("featured-play")
-                tapChecked(activity, "featured-play")
+                openFirstArchiveEpisode(activity)
                 ui.onNodeWithTag("archive-full-player").assertIsDisplayed()
                 eventually { server.requests.isNotEmpty() }
                 ui.onNodeWithTag("archive-back").performClick()
@@ -521,6 +519,17 @@ class ArchiveRedesignUiTest {
         try { block() } finally {
             automation.serviceInfo = automation.serviceInfo.apply { this.flags = flags }
         }
+    }
+
+    private fun openFirstArchiveEpisode(activity: ActivityScenario<MainActivity>) {
+        tapChecked(activity, "archive-search")
+        search("Rocka klasyka wg Wiernika")
+        scrollTag("row:wiernik")
+        tapChecked(activity, "row:wiernik")
+        scrollTag("row:audio")
+        tapChecked(activity, "row:audio")
+        scrollTag("playback-entry")
+        tapChecked(activity, "playback-entry")
     }
 
     private fun scrollTag(tag: String) = scrollTo { ui.onNodeWithTag("archive-screen").performScrollToNode(hasTestTag(tag)) }
