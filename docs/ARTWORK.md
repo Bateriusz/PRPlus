@@ -1,11 +1,39 @@
-# PRPlus original programme covers
+# PRPlus programme artwork
 
-PRPlus draws its own programme covers on-device. The graphics are original
-vector compositions in the app source, not copies, reconstructions or
-edits of broadcaster photographs. No photo, logo, font, downloaded image
-or image service is bundled or requested by the artwork feature.
+Owner decision in PRP-13 / PR #25: use the one image published for each
+programme on its Polish Radio page for that programme and every episode.
+The original PRP-11 local covers remain fallbacks, not the primary images.
+No broadcaster image bytes are included in the repository or APK.
 
-## Visual system and identity
+During existing directory HTML parsing, record the programme's scoped image
+declaration or exact-title image; if absent, the already-scheduled programme
+listing supplies its header image when indexed. No additional image or episode
+requests occur during the splash. Only known static.prsa.pl image paths and
+bounded numeric format variants (including validated direct URLs embedded
+in a Next.js image tag) are admitted. Store an opaque pr-art reference in
+the existing programme artwork_ref column; episode records never duplicate it.
+A missing image on a later observation does not erase the known reference.
+The v8 upgrade reopens only previously observed first pages that lack artwork
+once, after the directory phase, to backfill existing indices.
+
+Home, catalogue, favourites, history, programme/episode details and both
+player screens resolve the same parent identity. The player service passes
+only the opaque reference in its private Media3 item extras. Visible artwork
+loads asynchronously through a shared 16 MiB bitmap LRU cache; one in-flight
+fetch at a time, short failure cooldown, bounded content/decode size, HTTPS,
+no cookies, credentials, redirects or persistent image cache. Unavailable
+or unrecognized source artwork uses the original local cover. Leaving a screen
+or foreground cancels its pending image request. No audio policy changes.
+
+The exact current Wiernik programme page HTML could not be retrieved in the
+authoring environment. Image declarations and the Next image wrapper have
+synthetic tests; verify actual source image mapping for Wiernik, Dread and
+other stations using the reviewed APK before acceptance. The source image's
+rights/credits and authorization for public distribution remain a PRP-8
+release gate, separate from private owner testing. Public availability alone
+does not establish redistribution permission.
+
+## Original fallback visual system and identity
 
 - **Rocka klasyka według Wiernika** uses an amber pick, a cut-out signal and
   a warm accent over the grooves of a record.
@@ -28,16 +56,6 @@ square retains its layout in Light, Dark and System modes. Bold silhouettes
 and large colour blocks remain identifiable in the 43 dp mini-player;
 adjacent text still names the programme or episode and the pictures are
 decorative for assistive technologies.
-
-Home, catalogue shelves, search results, programme/episode details and
-the personal library use the same renderer. A Media3 item conveys only its
-parent programme ID to the player UI. A new episode from the same programme
-keeps its cover; two programmes do not inherit cover identity through a
-shared MP3 locator. Rendering does not change player commands, data storage,
-network requests, audio data or metadata catalogue behavior. No artwork
-permission switch, migration, image cache or backfill is needed. The deployed
-catalogue schema remains v4; the supported upgrade is from main, not from
-unpublished experimental artwork drafts.
 
 ## Adding an original cover
 

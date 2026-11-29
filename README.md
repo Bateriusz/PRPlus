@@ -1,6 +1,6 @@
 # PRPlus — Polskie Radio Plus
 
-The [artwork-led archive interface](docs/UI_DESIGN.md) adds Home, Audycje, Favourites and History tabs, global search, dark/light/system appearance and a persistent player with real playback time.
+The [artwork-led archive interface](docs/UI_DESIGN.md) adds Home, Audycje, Favourites and History tabs, global search, dark/light/system appearance and a persistent player with real playback time. Home shows programmes immediately after the directory splash; [programme images](docs/ARTWORK.md) are shared by all episodes with offline original-cover fallbacks.
 
 PRPlus is an independent, unofficial native Android application intended to restore convenient access to archived Polish Radio broadcasts. It was inspired by archived music programmes, especially Trójka's *Rocka klasyka według Wiernika* and *Strefa Dread*, and complements the Rolls & Rocks project.
 

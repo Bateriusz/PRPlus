@@ -4,7 +4,7 @@ The [artwork-led shell](UI_DESIGN.md) provides independent Home, Audycje, Favour
 
 On an ordinary launcher start the app shows the bounded directory refresh
 described in [Archive sync](ARCHIVE_SYNC.md), then browses its local snapshot
-while the same foreground session indexes episode metadata. Home does not
+while the same foreground session indexes episode metadata. Home displays programme cards without waiting for any episode. Selecting a programme opens its episode list; the published programme image is shared with its episodes. Home does not
 have a routine start button. Any source failure or pause offers recovery
 without replacing cached rows. Receiving or previewing a link is not the
 ordinary launcher path and never imports it. Slate/earth colours and branding

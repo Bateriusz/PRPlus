@@ -45,6 +45,63 @@ class PublicLedgerTest {
         return document(path,"""{"antenna":"$station","categoryId":$id,"total":$total,"showName":"Programme $id","showEpisodes":[$rows]}""")
     }
 
+    @Test fun upgradesExistingProgrammeArtworkWithoutDuplicatingEpisodesOrRefetchingTail() = runBlocking {
+        val name = "artwork-upgrade-${UUID.randomUUID()}.db"
+        val station = PublicStationDirectory("trojka", "Trójka")
+        val programme = path("trojka", 9101)
+        val image = "https://static.prsa.pl/00000000-0000-4000-8000-000000000002.file?format=700"
+        val reference = PublicArtwork.reference(image)
+        var published = false
+        val calls = mutableListOf<String>()
+        val source = PublicRadioArchive.withTransport(PublicCatalogueTransport { url, _ ->
+            calls += url
+            if (url == station.path) document(url,
+                """{"station":"trojka","data":[{"categoryId":9101,"name":"Wiernik"}]}""",
+                """<a href="$programme">Wiernik</a>""")
+            else {
+                val rows = (if (url.endsWith("?page=2")) 11..12 else 1..10).joinToString(",") { n ->
+                    """{"articleId":$n,"title":"Episode $n","sounds":[]}"""
+                }
+                val html = if (published && url == programme) """<img alt="Wiernik" src="$image">""" else ""
+                document(url, """{"antenna":"trojka","categoryId":9101,"total":12,"showName":"Wiernik","showEpisodes":[$rows]}""", html)
+            }
+        }, listOf(station), clock)
+        val key = EntryKey(EntryKind.PROGRAMME, ArchiveId(PublicRadioArchive.NAMESPACE, "trojka:9101"))
+        try {
+            ArchiveRepository(context, name, clock).use { repo ->
+                source.prepareDirectories(repo)
+                source.refreshDirectory(repo, newAttempt = false)
+                repeat(2) { source.refreshEpisodes(repo) }
+                assertEquals(12L, repo.programmeEpisodeCount(key.id))
+                assertNull(repo.entry(key)?.provenance?.artworkRef)
+            }
+            SQLiteDatabase.openDatabase(context.getDatabasePath(name).path, null, SQLiteDatabase.OPEN_READWRITE).use {
+                it.version = 7
+            }
+            published = true
+            calls.clear()
+            ArchiveRepository(context, name, clock).use { repo ->
+                source.prepareDirectories(repo)
+                source.refreshDirectory(repo, newAttempt = false)
+                assertEquals(12L, repo.programmeEpisodeCount(key.id))
+                assertTrue(source.hasEpisodeWork(repo))
+                source.refreshEpisodes(repo)
+                assertFalse(source.hasEpisodeWork(repo))
+                assertEquals(listOf(station.path, programme), calls)
+                assertEquals(reference, repo.entry(key)?.provenance?.artworkRef)
+                val browser = pl.prplus.archive.ui.LocalArchiveBrowserData(repo, source)
+                val rows = browser.rows(EntryKind.EPISODE, key, 20, 0)
+                assertEquals(12, rows.size)
+                assertTrue(rows.all { it.artworkRef == reference && it.entry.provenance?.artworkRef == null })
+                source.prepareDirectories(repo)
+                source.refreshDirectory(repo, newAttempt = false)
+                assertEquals(reference, repo.entry(key)?.provenance?.artworkRef)
+                assertFalse(source.hasEpisodeWork(repo))
+            }
+        } finally { context.deleteDatabase(name) }
+        Unit
+    }
+
     @Test fun knownWiernikIsSearchableBeforeAnyEpisodeRequestEvenWhenMissingFromDirectory() = runBlocking {
         val name = "known-supplement-${UUID.randomUUID()}.db"
         val historical = "/trojka/audycje/rocka-klasyka-wedlug-wiernika,9101"

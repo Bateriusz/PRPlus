@@ -35,6 +35,7 @@ import pl.prplus.archive.MainActivity
 import pl.prplus.archive.UiDisplayGeometry
 import pl.prplus.archive.catalog.ArchiveId
 import pl.prplus.archive.catalog.ArchiveMedia
+import pl.prplus.archive.catalog.ArchiveProvenance
 import pl.prplus.archive.catalog.ArchiveReply
 import pl.prplus.archive.catalog.ArchiveRepository
 import pl.prplus.archive.catalog.ArchiveRequest
@@ -59,6 +60,8 @@ import pl.prplus.archive.playback.withPlaybackFixtureController
 import pl.prplus.archive.saveUiScreenshot
 import pl.prplus.archive.saveUiScreenshotIf
 import pl.prplus.archive.ui.programmeCoverTag
+import pl.prplus.archive.ui.ProgrammeArtworkCache
+import java.util.concurrent.atomic.AtomicInteger
 import pl.prplus.archive.ui.theme.Appearance
 import pl.prplus.archive.ui.theme.AppearanceSettings
 import java.time.LocalDateTime
@@ -80,6 +83,60 @@ class OriginalProgrammeCoverUiTest {
     private val nextWiernik = episode(wiernik, 102, "Drugie nocne nagranie", 2)
     private val dubEpisode = episode(dread, 201, "Puls w eterze", 4)
     private val otherEpisode = episode(other, 301, "Rozmowa pod chmurami", 3)
+
+    @Test fun publishedProgrammeImageIsSharedByCardsEpisodesAndPlayer() {
+        val database = "published-cover-${UUID.randomUUID()}.db"
+        val reference = "pr-art:/00000000-0000-4000-8000-000000000002.file:700"
+        val programme = wiernik.copy(provenance = ArchiveProvenance(
+            "/trojka/audycje/rocka-klasyka-wedlug-wiernika,9101", reference))
+        val fixture = object : ArchiveSource {
+            override val namespace = PublicRadioArchive.NAMESPACE
+            override suspend fun fetch(request: ArchiveRequest) =
+                ArchiveReply.Page("published-cover-fixture", listOf(station, programme, first, nextWiernik), null)
+        }
+        runBlocking {
+            ArchiveRepository(context, database).use { assertNull(it.synchronize(fixture, RefreshMode.OBSERVATIONAL).failure) }
+        }
+        val count = AtomicInteger()
+        val cache = ProgrammeArtworkCache { url ->
+            assertEquals("https://static.prsa.pl/00000000-0000-4000-8000-000000000002.file?format=700", url)
+            count.incrementAndGet()
+            Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.CYAN) }
+        }
+        val owner = PlaybackFixtureOwner(context)
+        LoopbackMp3().use { audio ->
+            owner.install(LocalPlaybackFixture.Configuration(audio.source, database, artworkCache = cache))
+            try {
+                ActivityScenario.launch(MainActivity::class.java).use {
+                    fun assertPublished(parent: String) {
+                        val matcher = hasTestTag("published-programme-art") and hasAnyAncestor(hasTestTag(parent))
+                        ui.waitUntil(8_000) { ui.onAllNodes(matcher, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+                        ui.onNode(matcher, useUnmergedTree = true).assertIsDisplayed()
+                    }
+                    scrollTo("shelf:programmes")
+                    assertPublished("tile:${programme.id.sourceKey}")
+                    click("tile:${programme.id.sourceKey}")
+                    assertPublished("archive-programme-art")
+                    scrollTo("row:${nextWiernik.id.sourceKey}")
+                    assertPublished("row:${nextWiernik.id.sourceKey}")
+                    scrollTo("row:${first.id.sourceKey}")
+                    assertPublished("row:${first.id.sourceKey}")
+                    click("row:${first.id.sourceKey}")
+                    assertPublished("archive-episode-art")
+                    assertTrue(audio.requests.isEmpty())
+                    scrollTo("playback-entry")
+                    withPlaybackFixtureController(context) { player ->
+                        click("playback-entry")
+                        eventually { onMain { player.currentMediaItem?.mediaId == first.id.sourceKey && player.isPlaying } }
+                        assertPublished("archive-full-art")
+                        back()
+                        assertPublished("archive-mini-art")
+                        assertEquals("All surfaces use one cached publisher image", 1, count.get())
+                    }
+                }
+            } finally { owner.closeAndDelete(database) }
+        }
+    }
 
     @Test fun appOwnedCoversShowAcrossIndexPersonalLibraryAndRealMediaSession() {
         val database = "original-covers-${UUID.randomUUID()}.db"

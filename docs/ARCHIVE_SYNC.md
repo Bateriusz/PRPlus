@@ -30,9 +30,11 @@ installed. No verified external decoder trace was available for that report.
    A selected programme can take priority through its existing explicit
    action. The existing Home, tabs, search and playback controls remain
    usable. Episode checkpoints are not reset by automatic directory refresh.
-   Historical entries whose titles require episode metadata are reported
-   as pending during the directory phase and on the main index card until
-   processed, not fetched during the splash. The user can pause or continue;
+   Previously verified historical programme titles (including Trójka 9101 and 11445)
+   are admitted in the directory phase even when the station directory omits them.
+   Unknown historical titles remain pending and their first pages are prioritized
+   after handoff. Home shows programme cards immediately; it never depends on
+   generic episode rows. The same programme image is used by all its episodes. The user can pause or continue;
    no periodic worker or indexing service is installed. Ordinary app
    backgrounding cancels in-flight catalogue work. Rotation retains the
    attempt but pauses transport during handover and resumes from committed
@@ -40,7 +42,7 @@ installed. No verified external decoder trace was available for that report.
    does not start a second attempt for the same saved task.
 3. Local list paging just displays saved rows. Source paging registers fresh stable article IDs and
    search terms atomically with SQLite page receipts. SQLite schema v6 added a station/category ledger
-   and per-page outcomes. Schema v7 preserves them and adds the last directory receipt membership for precise launch-attempt counts. Categories, not mutable station array indexes or file UUIDs, are lanes.
+   and per-page outcomes. Schema v7 preserves them and adds the last directory receipt membership for precise launch-attempt counts. Schema v8 reopens completed first-page tickets without artwork once for a non-blocking metadata backfill, preserving deeper receipts and stored entries. Categories, not mutable station array indexes or file UUIDs, are lanes.
    Partial verified v4 direct checkpoints resume at the next page. When the first-page membership is finally bound, already
    observed sibling pages are rechecked once in that programme before showing
    completion; a next-page cursor alone cannot prove one consistent observation. Ambiguous old global positions
