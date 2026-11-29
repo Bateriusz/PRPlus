@@ -58,7 +58,7 @@ class MainActivity : ComponentActivity() {
             savedInstanceState?.getBoolean(PANEL_SHOW) ?: false,
         )
         if (savedInstanceState == null) handleIntent(intent)
-        browser.armStartup(savedInstanceState == null && (intent.action == null || intent.action == Intent.ACTION_MAIN) &&
+        browser.armStartup(savedInstanceState == null && intent.action == Intent.ACTION_MAIN &&
             startupCatalogueEnabled())
         val preferences = AppearanceSettings(applicationContext)
         val initial = preferences.read()

@@ -111,7 +111,7 @@ class EvidenceGate(unittest.TestCase):
         png = (b"\x89PNG\r\n\x1a\n" +
                chunk(b"IHDR", struct.pack(">2I5B", 1, 1, 8, 2, 0, 0, 0)) +
                chunk(b"IDAT", zlib.compress(b"\x00\x00\x00\x00")) + chunk(b"IEND", b""))
-        for name in ("home.png", "link-preview.png", "programme-complete.png", "player.png", "mini-player.png"):
+        for name in ("home.png", "startup-directory-index.png", "startup-home-episode-index.png", "link-preview.png", "programme-complete.png", "player.png", "mini-player.png"):
             (directory / name).write_bytes(png)
         # The other valid frames cannot substitute for the selected-programme result.
         self.assertNotEqual(self.report(0, "finished").returncode, 0)

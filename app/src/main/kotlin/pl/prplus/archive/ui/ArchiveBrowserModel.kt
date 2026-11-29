@@ -11,6 +11,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.withTimeoutOrNull
 import pl.prplus.archive.catalog.ArchiveCounts
 import pl.prplus.archive.catalog.ArchiveId
@@ -140,6 +142,7 @@ internal class ArchiveBrowserModel(
     private val _state = MutableStateFlow(
         ArchiveBrowserState(
             route = stack.last(), tab = tab, overlay = isOverlay(),
+            startupRecovery = saved[STARTUP_RECOVERY] ?: false,
             catalogStation = saved[CATALOG_STATION],
             homeLibraryReady = stack.last() != ArchiveRoute.Home || !hasLibrary,
             query = saved.get<String>(QUERY).orEmpty(),
@@ -162,7 +165,7 @@ internal class ArchiveBrowserModel(
 
     private var inForeground = false
     private var startupClock: kotlin.time.TimeMark? = null
-    private var firstDirectory = true
+    private var directoryPreparation: Deferred<Unit>? = null
     private var autoEpisodesPending = false
     private var autoEpisodesRunning = false
 
@@ -170,6 +173,7 @@ internal class ArchiveBrowserModel(
     fun armStartup(eligible: Boolean) {
         if (!eligible || saved.get<Boolean>(STARTUP_USED) == true) return
         saved[STARTUP_USED] = true
+        saved[STARTUP_RECOVERY] = true
         _state.update { it.copy(startup = StartupCatalogue()) }
     }
 
@@ -187,9 +191,14 @@ internal class ArchiveBrowserModel(
                         val retained = data.status().counts
                         _state.update { it.copy(startup = it.startup?.copy(retained = retained)) }
                     }
+                    // This child performs one local transaction, not a network request. A
+                    // rotated Activity can await it again, but must never reset its receipts.
+                    val preparation = directoryPreparation ?: viewModelScope.async(start = CoroutineStart.LAZY) {
+                        data.prepareDirectories()
+                    }.also { directoryPreparation = it }
+                    preparation.await()
                     while (true) {
-                        val observation = data.refreshDirectory(newAttempt = firstDirectory)
-                        firstDirectory = false
+                        val observation = data.refreshDirectory(newAttempt = false)
                         _state.update { it.copy(startup = it.startup?.copy(latest = observation), status = observation.index) }
                         if (observation.index.failure.stopsCatalogue() || observation.index.retryNotBefore != null) break
                         if (observation.remaining == 0) {
@@ -212,6 +221,7 @@ internal class ArchiveBrowserModel(
     }
 
     private fun finishSplash(degraded: Boolean) {
+        saved[STARTUP_RECOVERY] = degraded
         _state.update { it.copy(startup = null, startupRecovery = degraded, contentReady = false) }
         reload()
     }
@@ -307,6 +317,7 @@ internal class ArchiveBrowserModel(
 
     fun openLink(raw: String = "") {
         if (_state.value.work == ArchiveWork.IMPORT) pauseNetworkWork()
+        interruptDiscoveryForImport()
         setLinkText(raw, validateEmpty = false)
         navigate(ArchiveRoute.Import)
     }
@@ -358,6 +369,7 @@ internal class ArchiveBrowserModel(
         val preview = data.preview(info.link)?.takeUnless { it.isEpisode } ?: return
         val retryGaps = info.status.checkpoint == null && info.status.skippedListings > 0
         val selection = PriorityProgramme(current.route, preview, info.complete || retryGaps || info.status.failure.requiresRestart())
+        if (current.work == ArchiveWork.DIRECTORIES && current.startup == null) clearWork()
         if (current.work == ArchiveWork.DISCOVERY) {
             // The running session picks this up after at most its single in-flight request.
             priority = selection
@@ -383,7 +395,34 @@ internal class ArchiveBrowserModel(
 
     fun retryLoad() = reload()
 
-    fun discover() = discover(automatic = false)
+    fun discover() {
+        if (_state.value.startupRecovery) recoverDirectories() else discover(automatic = false)
+    }
+
+    private fun recoverDirectories() {
+        if (_state.value.startup != null) return
+        beginWork(ArchiveWork.DIRECTORIES) {
+            var done = false
+            var gaps = true
+            withTimeoutOrNull(startupBudgetMillis) {
+                data.prepareDirectories(gapsOnly = true)
+                while (true) {
+                    val observation = data.refreshDirectory(newAttempt = false)
+                    _state.update { it.copy(status = observation.index, progress = observation.refreshedStations + observation.directoryGaps) }
+                    if (observation.index.failure.stopsCatalogue() || observation.index.retryNotBefore != null) break
+                    if (observation.remaining == 0) {
+                        done = true
+                        gaps = observation.directoryGaps > 0
+                        break
+                    }
+                }
+            }
+            autoEpisodesPending = done
+            saved[STARTUP_RECOVERY] = !done || gaps
+            _state.update { it.copy(startupRecovery = !done || gaps) }
+            reload()
+        }
+    }
 
     private fun discover(automatic: Boolean) {
         if (_state.value.startup != null) return
@@ -445,7 +484,7 @@ internal class ArchiveBrowserModel(
         val episode = row.entry as? Episode ?: return
         if (_state.value.startup != null || row.hasMp3 || !row.canCheckDetail ||
             _state.value.route != ArchiveRoute.from(episode.key)) return
-        if (_state.value.work == ArchiveWork.DISCOVERY) pauseNetworkWork()
+        interruptDiscoveryForImport()
         beginWork(ArchiveWork.IMPORT) {
             _state.update { it.copy(activeImportRoute = ArchiveRoute.from(episode.key), checkedEpisode = null,
                 importStatus = null) }
@@ -456,6 +495,7 @@ internal class ArchiveBrowserModel(
             } catch (_: Exception) {
                 null
             }
+            deferAutomaticEpisodesAfterSourceStop(receipt?.status)
             _state.update { it.copy(
                 importStatus = receipt?.status, importError = receipt == null || receipt.target != episode.key || receipt.status.failure != null,
                 checkedEpisode = episode.key,
@@ -485,13 +525,14 @@ internal class ArchiveBrowserModel(
         val current = _state.value
         val preview = current.preview ?: return
         if (current.route != ArchiveRoute.Import || current.startup != null) return
-        if (current.work == ArchiveWork.DISCOVERY) pauseNetworkWork()
+        interruptDiscoveryForImport()
         val reset = current.importStatus?.failure.requiresRestart()
         beginWork(ArchiveWork.IMPORT) {
             var selected: ArchiveRoute? = null
             for (i in 0 until if (preview.isEpisode) 1 else MAX_PROGRAMME_PAGES) {
                 val result = data.import(preview, restart = i == 0 && reset)
                 val status = result.status
+                deferAutomaticEpisodesAfterSourceStop(status)
                 _state.update { it.copy(importStatus = status, progress = status.committedPages.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()) }
 
                 if (selected == null && result.target != null && status.failure == null) {
@@ -518,6 +559,28 @@ internal class ArchiveBrowserModel(
                 }
                 reload()
             }
+        }
+    }
+
+    private fun interruptDiscoveryForImport() {
+        val work = _state.value.work
+        if (work == ArchiveWork.DIRECTORIES && _state.value.startup == null) {
+            clearWork()
+            return
+        }
+        if (work != ArchiveWork.DISCOVERY) return
+        if (autoEpisodesRunning) {
+            // Behind a preview or confirmed direct work do not run a competing discovery
+            // request. Re-arm only the interrupted auto session, not a manual one.
+            autoEpisodesPending = true
+            clearWork()
+        } else pauseNetworkWork()
+    }
+
+    private fun deferAutomaticEpisodesAfterSourceStop(status: IndexStatus?) {
+        if (status != null && (status.failure.stopsCatalogue() || status.retryNotBefore != null)) {
+            autoEpisodesPending = false
+            _state.update { it.copy(discoveryPaused = true) }
         }
     }
 
@@ -770,6 +833,7 @@ internal class ArchiveBrowserModel(
         private const val MAX_SEARCH_CHARS = 256
         private const val SHELF_LIMIT = 8
         private const val STARTUP_USED = "startup-catalogue-used"
+        private const val STARTUP_RECOVERY = "startup-catalogue-recovery"
         private const val TAB = "archive-tab"
         private const val CATALOG_STATION = "archive-catalog-station"
         private const val ROUTES = "archive-routes"

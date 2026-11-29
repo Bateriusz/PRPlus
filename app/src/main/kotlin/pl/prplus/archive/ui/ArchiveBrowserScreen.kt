@@ -567,6 +567,8 @@ private fun IndexCard(state: ArchiveBrowserState, model: ArchiveBrowserModel, co
                         (it.programmes - it.completed).coerceAtLeast(0), it.gaps))
                     Text(stringResource(R.string.archive_pending_pages, it.pending, it.gaps))
                     Text(stringResource(R.string.archive_inventory_locators, it.references, counts.episodes))
+                    if (it.supplementalPending > 0)
+                        Text(stringResource(R.string.archive_startup_supplemental, it.supplementalPending))
                     if (it.missing > 0 || it.unsupported > 0)
                         Text(stringResource(R.string.archive_missing_media, it.missing, it.unsupported))
                 }

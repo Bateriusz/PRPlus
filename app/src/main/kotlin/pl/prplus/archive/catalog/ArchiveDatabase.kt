@@ -430,6 +430,9 @@ internal class ArchiveDatabase(context: Context, name: String?) :
         partition: PublicWorkPartition = PublicWorkPartition.ALL,
     ): PublicTicket? = transaction { PublicLedger.choose(it, directories, selected, restart, partition) }
 
+    internal fun prepareDirectories(directories: List<PublicStationDirectory>, gapsOnly: Boolean) =
+        transaction { PublicLedger.prepareDirectories(it, directories, gapsOnly) }
+
     internal fun directoryObservation(directoryCount: Int, now: Instant): DirectoryObservation =
         transaction { db -> PublicLedger.directoryObservation(db, publicStatus(null, now), directoryCount) }
 

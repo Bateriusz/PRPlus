@@ -115,6 +115,12 @@ internal object PublicLedger {
         } else db.execSQL("UPDATE public_page SET outcome=NULL WHERE $where",args)
     }
 
+    fun prepareDirectories(db: SQLiteDatabase, directories: List<PublicStationDirectory>, gapsOnly: Boolean = false) {
+        directories.forEach { admit(db, it.id, 0, it.path) }
+        val filter = if (gapsOnly) " AND outcome!='OK'" else ""
+        db.execSQL("UPDATE public_page SET outcome=NULL WHERE category=0$filter")
+    }
+
     fun choose(
         db: SQLiteDatabase, directories: List<PublicStationDirectory>, selected: PublicCatalogueLink?, restart: Boolean,
         partition: PublicWorkPartition = PublicWorkPartition.ALL,
@@ -140,7 +146,7 @@ internal object PublicLedger {
             if (partition == PublicWorkPartition.DIRECTORIES) {
                 // A new foreground launch refreshes each supported directory once. Do
                 // not reset any episode ticket, stage or failure recovery checkpoint.
-                db.execSQL("UPDATE public_page SET outcome=NULL WHERE category=0")
+                prepareDirectories(db, directories)
             } else reset(db, where.replace("p.",""), args)
         }
         fun next(predicate: String): PublicTicket? = db.rawQuery("""SELECT p.station,p.category,l.path,p.page FROM public_page p
@@ -275,7 +281,12 @@ internal object PublicLedger {
                 it.getInt(7),it.getInt(8),it.getInt(11)), if (it.isNull(9)) null else Instant.ofEpochMilli(it.getLong(9)),
                 if (it.isNull(10)) null else SourceFailure.valueOf(it.getString(10)))
         }
-        val s = inventory.first
+        val supplemental = if (selected == null) db.rawQuery("""SELECT COUNT(*) FROM public_directory_listing l
+            LEFT JOIN archive_entry e ON e.source=? AND e.kind='PROGRAMME' AND e.source_id=l.station||':'||l.category
+            WHERE l.supplemental=1 AND e.row_id IS NULL""", arrayOf(base.namespace.value)).use {
+            it.moveToFirst(); it.getInt(0)
+        } else 0
+        val s = inventory.first.copy(supplementalPending = supplemental)
         val unconfirmed = selected != null && db.rawQuery("SELECT 1 FROM public_lane WHERE station=? AND category=? AND path=?",
             arrayOf(*args,selected.programme.path)).use { !it.moveToFirst() }
         return base.copy(

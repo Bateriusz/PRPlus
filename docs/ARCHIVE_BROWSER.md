@@ -2,11 +2,12 @@
 
 The [artwork-led shell](UI_DESIGN.md) provides independent Home, Audycje, Favourites and History tabs. Top-bar Search still covers the full local index; the new shelves are bounded previews, not catalogue limits.
 
-The Polish interface opens locally and does not refresh Polish Radio merely
-because the app was launched or shared a URL. All catalogue traffic follows
-an explicit foreground button press. Discovery can check up to eight
-directory pages per action. A confirmed single programme link follows
-its pages to the end, meets the source safety bound, and can be stopped. Slate/earth colours and branding
+On an ordinary launcher start the app shows the bounded directory refresh
+described in [Archive sync](ARCHIVE_SYNC.md), then browses its local snapshot
+while the same foreground session indexes episode metadata. Home does not
+have a routine start button. Any source failure or pause offers recovery
+without replacing cached rows. Receiving or previewing a link is not the
+ordinary launcher path and never imports it. Slate/earth colours and branding
 come from the existing original theme and icon.
 
 - **Browse:** select an antenna, programme and episode. Episode pages put
@@ -25,7 +26,7 @@ come from the existing original theme and icon.
   does not load a title or audio. After an import commits, navigation uses the
   returned stable catalogue identity, never a guessed slug or CDN ID. Newly
   saved episodes appear while the confirmed programme continues importing.
-  If interrupted, use *Wczytaj kolejne odcinki z linku*; it resumes the saved
+  If interrupted, use *Kontynuuj pobieranie odcinków*; it resumes the saved
   checkpoint. Even a programme link with a last-page parameter imports from
   the first page, and separately published parts remain separate episodes.
   A programme shows its stored episode count and a terminal import banner

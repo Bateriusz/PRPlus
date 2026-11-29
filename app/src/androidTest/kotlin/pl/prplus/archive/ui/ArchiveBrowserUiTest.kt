@@ -29,6 +29,7 @@ import android.os.Bundle
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
@@ -45,6 +46,7 @@ import pl.prplus.archive.catalog.BroadcastTime
 import pl.prplus.archive.catalog.EntryKey
 import pl.prplus.archive.catalog.EntryKind
 import pl.prplus.archive.catalog.Episode
+import pl.prplus.archive.catalog.DirectoryObservation
 import pl.prplus.archive.catalog.IndexCoverage
 import pl.prplus.archive.catalog.IndexStatus
 import pl.prplus.archive.catalog.PolishSearch
@@ -331,9 +333,61 @@ class ArchiveBrowserUiTest {
     }
 
     @Test
+    fun rotationAfterACommittedDirectoryBeforeResponseDoesNotPrepareOrRequestItAgain() {
+        val base=Fixture()
+        val committed=CompletableDeferred<Unit>()
+        val received=CompletableDeferred<Unit>()
+        var prepared=0
+        var currentTicket=0
+        val data=object : ArchiveBrowserData by base {
+            override suspend fun prepareDirectories(gapsOnly: Boolean) { prepared++ }
+            override suspend fun refreshDirectory(newAttempt: Boolean): DirectoryObservation {
+                assertTrue(!newAttempt)
+                if (++currentTicket == 1) {
+                    committed.complete(Unit)
+                    awaitCancellation()
+                }
+                received.complete(Unit)
+                return DirectoryObservation(base.status(),0,2,3,0,0)
+            }
+        }
+        val browser=ArchiveBrowserModel(data)
+        try {
+            ui.setContent { PRPlusTheme { ArchiveBrowserScreen(browser) } }
+            ui.runOnIdle { browser.armStartup(true); browser.foregroundStarted() }
+            ui.waitUntil(8_000) { committed.isCompleted }
+            ui.runOnIdle { browser.foregroundStopped(recreating=true); browser.foregroundStarted() }
+            ui.waitUntil(8_000) { received.isCompleted && browser.state.value.startup == null }
+            assertEquals(1,prepared)
+            assertEquals(2,currentTicket)
+        } finally { ui.runOnIdle { browser.viewModelScope.cancel() } }
+    }
+
+    @Test
+    fun startupBudgetCancelsAnUnresponsiveDirectoryAndShowsLocalFallback() {
+        val base=Fixture()
+        val sourceStarted=CompletableDeferred<Unit>()
+        val sourceCancelled=CompletableDeferred<Unit>()
+        val data=object : ArchiveBrowserData by base {
+            override suspend fun refreshDirectory(newAttempt: Boolean): DirectoryObservation {
+                sourceStarted.complete(Unit)
+                try { awaitCancellation() } finally { sourceCancelled.complete(Unit) }
+            }
+        }
+        val browser=ArchiveBrowserModel(data,startupBudgetMillis=500)
+        try {
+            ui.setContent { PRPlusTheme { ArchiveBrowserScreen(browser) } }
+            ui.runOnIdle { browser.armStartup(true); browser.foregroundStarted() }
+            ui.waitUntil(8_000) { sourceStarted.isCompleted && sourceCancelled.isCompleted && browser.state.value.startup == null }
+            assertTrue(browser.state.value.startupRecovery)
+            ui.onNodeWithTag("archive-tab-home").assertIsDisplayed()
+        } finally { ui.runOnIdle { browser.viewModelScope.cancel() } }
+    }
+
+    @Test
     fun offlineRefreshShowsCachedRowsAndCanBeRetried() {
         launch()
-        clickText("Indeksuj publiczny katalog")
+        ui.runOnIdle { model.discover() } // exercise the old recovery flow, not a manual Home start button
         show("Brak połączenia. Zapisane wyniki nadal są dostępne.")
         awaitContent()
         ui.onNodeWithTag("archive-screen").performScrollToNode(hasTestTag("row:third"))

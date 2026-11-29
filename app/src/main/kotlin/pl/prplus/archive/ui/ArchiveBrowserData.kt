@@ -51,6 +51,7 @@ internal interface ArchiveBrowserData : Closeable {
     suspend fun search(query: String, limit: Int): List<ArchiveRow>
     fun preview(raw: String): ArchiveLinkPreview?
     suspend fun refresh(restart: Boolean): IndexStatus
+    suspend fun prepareDirectories(gapsOnly: Boolean = false) = Unit
     suspend fun refreshDirectory(newAttempt: Boolean): DirectoryObservation = error("No startup source")
     suspend fun refreshEpisodes(): IndexStatus = refresh(restart = false)
     suspend fun hasEpisodeWork(): Boolean = false
@@ -84,6 +85,7 @@ internal class LocalArchiveBrowserData(
     override suspend fun refresh(restart: Boolean): IndexStatus =
         public.refresh(repository, maxPages = 1, restart = restart)
 
+    override suspend fun prepareDirectories(gapsOnly: Boolean) = public.prepareDirectories(repository, gapsOnly)
     override suspend fun refreshDirectory(newAttempt: Boolean): DirectoryObservation = public.refreshDirectory(repository, newAttempt)
     override suspend fun refreshEpisodes(): IndexStatus = public.refreshEpisodes(repository)
     override suspend fun hasEpisodeWork(): Boolean = public.hasEpisodeWork(repository)

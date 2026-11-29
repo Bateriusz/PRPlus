@@ -45,6 +45,73 @@ class PublicLedgerTest {
         return document(path,"""{"antenna":"$station","categoryId":$id,"total":$total,"showName":"Programme $id","showEpisodes":[$rows]}""")
     }
 
+    @Test fun directoryPhaseDoesNotSpendEpisodeWorkAndAccountsForArchivedSupplements() = runBlocking {
+        val name = "directory-stage-${UUID.randomUUID()}.db"
+        val supplemental = path("trojka",7100)
+        val sitesWithArchive = sites.map { if (it.id == "trojka") it.copy(historicalLinks=listOf(supplemental)) else it }
+        val calls = mutableListOf<String>()
+        val source = PublicRadioArchive.withTransport(PublicCatalogueTransport { url,_ ->
+            calls += url
+            when (url) {
+                "/chopin/audycje" -> "<html>not a directory payload</html>"
+                supplemental -> document(url,"""{"antenna":"trojka","categoryId":7100,"total":0,"showName":"Historical","showEpisodes":[]}""")
+                else -> catalogue(url)
+            }
+        },sitesWithArchive,clock)
+        try {
+            ArchiveRepository(context,name,clock).use { repo ->
+                source.prepareDirectories(repo)
+                repeat(sites.size - 1) { source.refreshDirectory(repo,newAttempt=false) }
+            }
+            ArchiveRepository(context,name,clock).use { repo ->
+                val finished=source.refreshDirectory(repo,newAttempt=false)
+                assertEquals(0,finished.remaining)
+                assertEquals(sites.size-1,finished.refreshedStations)
+                assertEquals(5,finished.refreshedProgrammes)
+                assertEquals(1,finished.supplementalPending)
+                assertEquals(1,finished.directoryGaps)
+                assertEquals(1,finished.index.inventory?.supplementalPending)
+                assertEquals(sites.map { it.path }.sorted(),calls)
+                assertTrue(source.hasEpisodeWork(repo))
+                repeat(6) { source.refreshEpisodes(repo) }
+                assertEquals(0,source.catalogueStatus(repo).inventory?.supplementalPending)
+                assertEquals(1,source.catalogueStatus(repo).inventory?.gaps)
+                assertTrue(calls.drop(sites.size).all { it !in sites.map { site -> site.path } && '?' !in it })
+                assertTrue(calls.contains(supplemental))
+                // A directory attempt starts again, but the first-page episode receipts do not.
+                source.prepareDirectories(repo)
+                repeat(sites.size) { source.refreshDirectory(repo,newAttempt=false) }
+                source.refreshEpisodes(repo)
+                assertTrue(calls.last().endsWith("?page=2"))
+            }
+        } finally { context.deleteDatabase(name) }
+        Unit
+    }
+
+    @Test fun backoffAndAuthorizationApplyBeforeEpisodePartitionCanRequestAnything() = runBlocking {
+        for (reason in listOf(SourceFailure.RATE_LIMITED,SourceFailure.TEMPORARILY_UNAVAILABLE,SourceFailure.NOT_AUTHORIZED)) {
+            val name = "directory-stop-${UUID.randomUUID()}.db"
+            val calls=mutableListOf<String>()
+            val deadline=clock.instant().plusSeconds(60).takeUnless { reason==SourceFailure.NOT_AUTHORIZED }
+            val source=PublicRadioArchive.withTransport(PublicCatalogueTransport { url,_ ->
+                calls+=url; throw PublicCatalogueRejection(reason,deadline)
+            },sites,clock)
+            try {
+                ArchiveRepository(context,name,clock).use { repo ->
+                    source.prepareDirectories(repo)
+                    val result=source.refreshDirectory(repo,false)
+                    assertEquals(reason,result.index.failure)
+                    assertEquals(deadline,result.index.retryNotBefore)
+                    assertTrue(result.remaining>0)
+                    assertFalse(source.hasEpisodeWork(repo))
+                    source.refreshEpisodes(repo)
+                    assertEquals(listOf(sites.map { it.path }.min()),calls)
+                }
+            } finally { context.deleteDatabase(name) }
+        }
+        Unit
+    }
+
     @Test fun breadthSelectedDurableGapAndReconciliation() = runBlocking {
         val name = "public-ledger-${UUID.randomUUID()}.db"
         val calls = mutableListOf<String>()

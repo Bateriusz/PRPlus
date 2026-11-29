@@ -33,15 +33,19 @@ class PublicRadioArchive private constructor(
         return advance(repository, null, maxPages, restart)
     }
 
+    /** One local transaction, separate from the cancellable network phase. */
+    internal suspend fun prepareDirectories(repository: ArchiveRepository, gapsOnly: Boolean = false) =
+        repository.publicIndex { prepareDirectories(directories, gapsOnly) }
+
     /** Measures committed directory progress; the episode queue cannot be selected here. */
     internal suspend fun refreshDirectory(repository: ArchiveRepository, newAttempt: Boolean): DirectoryObservation =
         dispatch.withLock {
             val now = clock.instant()
-            val before = repository.publicIndex { directoryObservation(directories.size, now) }
-            if (before.index.retryNotBefore?.isAfter(now) == true) return@withLock before
             val ticket = repository.publicIndex {
                 choosePublicWork(directories, null, newAttempt, PublicWorkPartition.DIRECTORIES)
-            } ?: return@withLock before
+            }
+            val before = repository.publicIndex { directoryObservation(directories.size, now) }
+            if (ticket == null || before.index.retryNotBefore?.isAfter(now) == true) return@withLock before
             check(ticket.category == 0)
             val work = plannedSource(ticket)
             val result = repository.synchronize(work, RefreshMode.OBSERVATIONAL, restart = true, maxPages = 1)
