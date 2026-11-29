@@ -39,6 +39,39 @@ rights/credits and authorization for public distribution remain a PRP-8
 release gate, separate from private owner testing. Public availability alone
 does not establish redistribution permission.
 
+## Published image framing and official station logos
+
+Published programme images and logos use ContentScale.Fit, centered inside
+the existing square without painting the unused space or clipping source
+pixels. Alpha and original colors remain unchanged; fallback artwork retains
+its original rounded shape.
+
+Station logos use a separate fixed identity map (PublicStationLogos.kt).
+These are the publisher's declared assets, not guesses based on names or
+programme metadata:
+
+| Station key | Publisher declaration (2026-11-29) |
+| --- | --- |
+| jedynka | Czwórka shared navigation: 61420846-bf36-42d5-9ebd-bf9ab9a733fb.webp, format 120 |
+| dwojka | Czwórka shared navigation: 9a98d97e-ec57-4bf3-bf76-ff9d4fc5830b.webp, format 120 |
+| trojka | Czwórka shared navigation: f8229d84-643a-4b18-823f-72cbc5cef0f5.webp, format 120 |
+| czworka | Czwórka shared navigation: 4ebc48da-9dda-44b7-9084-5c7554cc09d3.webp, format 120 |
+| pr24 | Czwórka shared navigation: 8bd86be6-544b-4be5-8887-1799d950755f.webp, format 200 |
+| dzieci | https://www.polskieradio.pl/18/10197 — image explicitly labelled Logo Polskiego Radia Dzieciom: https://static.prsa.pl/6c78ae7c-7fac-4a8e-b2bf-d322c942d39b.file |
+| chopin | https://reklama.polskieradio.pl/reklamy — Radio Chopin section: https://reklama.polskieradio.pl/_next/image?q=75&url=%2F_next%2Fstatic%2Fmedia%2Fchopin-c.603f3efe.png&w=256 |
+
+The first five are from the owner-supplied HTML of
+https://www.polskieradio.pl/10,Czworka, in station-specific program-bar
+anchors. All seven exact URLs are pinned by identity in code, including
+the single Chopin publisher image endpoint; no general new image proxy is
+accepted. The mapping works with existing station rows without a database
+upgrade or extra splash requests. The same image cache and foreground
+cancellation are reused for station chips, rows and detail headers.
+The authoring environment could not retrieve actual image bytes; visual
+contrast and live asset availability must still be checked in the APK.
+The local fallback remains available offline. Rights/branding clearance
+remains the PRP-8 release gate.
+
 ## Original fallback visual system and identity
 
 - **Rocka klasyka według Wiernika** uses an amber pick, a cut-out signal and

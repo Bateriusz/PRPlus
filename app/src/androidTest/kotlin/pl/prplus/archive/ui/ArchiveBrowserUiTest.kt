@@ -157,8 +157,14 @@ class ArchiveBrowserUiTest {
         show("Zapiski z północy")
         ui.onNodeWithTag("archive-back").performClick()
         input("archive-query", "2024-04-05")
-        clickRow("wiernik-old")
-        show("Wieczorne granie")
+        show("Brak wyników w zapisanym katalogu.")
+        input("archive-query", "Wieczorne granie")
+        show("Brak wyników w zapisanym katalogu.")
+        input("archive-query", "Strefa Dread")
+        ui.onNodeWithTag("row:dread-episode").assertDoesNotExist()
+        clickRow("dread")
+        ui.onNodeWithTag("archive-screen").performScrollToNode(hasTestTag("row:dread-episode"))
+        ui.onNodeWithTag("row:dread-episode").assertIsDisplayed()
     }
 
     @Test
@@ -419,10 +425,14 @@ class ArchiveBrowserUiTest {
     fun offlineRefreshShowsCachedRowsAndCanBeRetried() {
         launch()
         ui.runOnIdle { model.discover() } // exercise the old recovery flow, not a manual Home start button
-        show("Brak połączenia. Zapisane wyniki nadal są dostępne.")
+        ui.waitUntil(8_000) { model.state.value.work == null && !model.state.value.loading }
+        ui.onNodeWithText("Brak połączenia. Zapisane wyniki nadal są dostępne.").assertDoesNotExist()
         awaitContent()
         ui.onNodeWithTag("archive-screen").performScrollToNode(hasTestTag("row:third"))
         ui.onNodeWithTag("row:third").assertIsDisplayed()
+        ui.onNodeWithTag("archive-settings").performClick()
+        clickText("Wyświetl")
+        show("Brak połączenia. Zapisane wyniki nadal są dostępne.")
         clickText("Spróbuj ponownie")
         show("Katalog częściowy. Nie wszystkie audycje są ujęte w zapisanym katalogu.")
         ui.onAllNodesWithText("Brak połączenia. Zapisane wyniki nadal są dostępne.").assertCountEquals(0)
@@ -684,7 +694,7 @@ class ArchiveBrowserUiTest {
                 val words = PolishSearch.document(entry.title, (entry as? Programme)?.presenters.orEmpty().joinToString(" ")).split(' ')
                 val at = (entry as? Episode)?.broadcastTime?.local?.toLocalDate()
                 val dates = at?.let(PolishSearch::broadcastTerms).orEmpty().split(' ')
-                entry !is Station && match.all { term ->
+                entry is Programme && match.all { term ->
                     val word = term.substringAfter(':').trimEnd('*')
                     if (term.startsWith("search_terms:")) words.any { it.startsWith(word) }
                     else word in dates

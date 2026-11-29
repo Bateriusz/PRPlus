@@ -15,7 +15,7 @@ internal fun saveUiScreenshotIf(name: String, accept: (Bitmap) -> Boolean): Bool
         "home", "startup-directory-index", "startup-home-episode-index", "link-preview", "programme-complete", "selected-programme-source", "player", "mini-player",
         "redesign-home-active", "redesign-catalogue", "redesign-catalogue-restored", "redesign-search-initial", "redesign-search-results",
         "redesign-programme", "redesign-favourites", "redesign-history", "redesign-full-player", "redesign-partial", "redesign-light",
-        "artwork-home", "artwork-catalogue", "artwork-mini", "artwork-full", "artwork-dread-full", "artwork-fallback", "artwork-light",
+        "artwork-home", "artwork-catalogue", "artwork-mini", "artwork-full", "artwork-dread-full", "artwork-fallback", "artwork-light", "station-logo-home",
         "artwork-display-diagnostic", "mini-touch-diagnostic",
     ))
     val instrumentation = InstrumentationRegistry.getInstrumentation()

@@ -8,7 +8,7 @@ PRPlus is an independent, unofficial native Android application intended to rest
 
 - Automatically index all archived programmes and episodes discoverable through the authorized archive infrastructure identified using both reference programmes, not just Trójka or music shows.
 - Browse stations, archived programmes and episodes.
-- Search the entire indexed archive from the home screen without first choosing a station; search programme/episode titles, presenter and broadcast date where source metadata permits. Show index freshness and incomplete coverage.
+- Search indexed programmes across all stations by programme title or presenter. Open a programme to browse its episodes. Global catalogue freshness, progress and recovery are available under Settings → Stan katalogu → Wyświetl; station surfaces display official logos with local fallbacks.
 - Play authorized archived audio directly from its source, including background playback, seeking and media controls.
 - Keep favourites, listening history and resume positions locally.
 

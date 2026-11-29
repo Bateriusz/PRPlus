@@ -57,6 +57,29 @@ class ArchiveRepositoryTest {
     private val inventoryCounts = ArchiveCounts(3, 4, 3)
 
     @Test
+    fun programmeSearchFiltersKindAndNamespaceBeforeLimit() = runBlocking {
+        ArchiveRepository(context, null).use { repo ->
+            val left = Programme(id("left"), third.id, "Zeta wspólna", listOf("Łucja Żak"))
+            val right = Programme(id("right"), fourth.id, "Zulu wspólna")
+            val manyEpisodes = (1..120).map { n ->
+                Episode(id("crowd-$n"), left.id, "AAA wspólna $n")
+            }
+            val entries = listOf(third, fourth, left, right) + manyEpisodes
+            val seeded = FakeSource {
+                ArchiveReply.Page("programme-only-search", entries, null, ArchiveCounts(2, 2, 120))
+            }
+            assertNull(repo.synchronize(seeded).failure)
+            assertTrue(repo.search("wspolna", 50).all { it is Episode })
+            assertEquals(listOf(left, right), repo.searchProgrammes(namespace, "wspolna", 50))
+            assertEquals(listOf(left), repo.searchProgrammes(namespace, "lucja zak"))
+            assertTrue(repo.searchProgrammes(namespace, "AAA").isEmpty())
+            assertTrue(repo.searchProgrammes(ArchiveNamespace("different"), "wspolna").isEmpty())
+            assertEquals(listOf(left), repo.searchProgrammes(namespace, "wspolna", 1))
+        }
+        Unit
+    }
+
+    @Test
     fun resumesAfterCloseAndSearchesAcrossPagesAndStationsWithoutAliasRows() = runBlocking {
         val name = "prp4-fixture-${UUID.randomUUID()}.db"
         val source = FakeSource { request ->

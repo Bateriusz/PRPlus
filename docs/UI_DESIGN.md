@@ -15,7 +15,7 @@ screenshots are not included here; runtime screenshots are for owner comparison.
   Personal listening/resume entries remain separate from catalogue cards.
 - **Audycje** offers station chips as filters and a bounded, swipeable programme
   sample. The complete paginated station and programme routes remain accessible
-  independently of those samples. Search still queries all saved metadata.
+  independently of those samples. Search queries saved programmes across every station. The full image is fitted to a transparent square; official station logos have their own stable identity. Global catalogue status and retry/stop controls live in Settings → Stan katalogu → Wyświetl, not the browsing screens.
 - **Ulubione** and **Historia** use the PRP-7 Room stores and existing
   add/remove/clear/continue behavior. Each tab keeps its own detail stack and
   scroll state; Back pops its local route, or returns from a tab root to Home.

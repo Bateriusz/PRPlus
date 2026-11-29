@@ -44,6 +44,7 @@ import pl.prplus.archive.catalog.BroadcastTime
 import pl.prplus.archive.catalog.Episode
 import pl.prplus.archive.catalog.Programme
 import pl.prplus.archive.catalog.PublicRadioArchive
+import pl.prplus.archive.catalog.PublicStationLogos
 import pl.prplus.archive.catalog.RefreshMode
 import pl.prplus.archive.catalog.Station
 import pl.prplus.archive.library.ListeningProgress
@@ -98,10 +99,17 @@ class OriginalProgrammeCoverUiTest {
             ArchiveRepository(context, database).use { assertNull(it.synchronize(fixture, RefreshMode.OBSERVATIONAL).failure) }
         }
         val count = AtomicInteger()
+        val stationCount = AtomicInteger()
+        val stationUrl = PublicStationLogos.url(requireNotNull(PublicStationLogos.reference(station.id)))
         val cache = ProgrammeArtworkCache { url ->
-            assertEquals("https://static.prsa.pl/00000000-0000-4000-8000-000000000002.file?format=700", url)
-            count.incrementAndGet()
-            Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.CYAN) }
+            val stationImage = url == stationUrl
+            if (stationImage) stationCount.incrementAndGet() else {
+                assertEquals("https://static.prsa.pl/00000000-0000-4000-8000-000000000002.file?format=700", url)
+                count.incrementAndGet()
+            }
+            Bitmap.createBitmap(96, 48, Bitmap.Config.ARGB_8888).apply {
+                eraseColor(if (stationImage) Color.YELLOW else Color.CYAN)
+            }
         }
         val owner = PlaybackFixtureOwner(context)
         LoopbackMp3().use { audio ->
@@ -113,6 +121,19 @@ class OriginalProgrammeCoverUiTest {
                         ui.waitUntil(8_000) { ui.onAllNodes(matcher, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
                         ui.onNode(matcher, useUnmergedTree = true).assertIsDisplayed()
                     }
+                    scrollTo("archive-station-chips")
+                    fun assertStation(parent: String) {
+                        val matcher = hasTestTag("published-station-art:${station.id.sourceKey}") and hasAnyAncestor(hasTestTag(parent))
+                        ui.waitUntil(8_000) { ui.onAllNodes(matcher, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+                        ui.onNode(matcher, useUnmergedTree = true).assertIsDisplayed()
+                    }
+                    assertStation("station-chip:${station.id.sourceKey}")
+                    saveUiScreenshot("station-logo-home")
+                    scrollTo("row:${station.id.sourceKey}")
+                    assertStation("row:${station.id.sourceKey}")
+                    click("row:${station.id.sourceKey}")
+                    assertStation("archive-station-art")
+                    back()
                     scrollTo("shelf:programmes")
                     assertPublished("tile:${programme.id.sourceKey}")
                     click("tile:${programme.id.sourceKey}")
@@ -132,6 +153,7 @@ class OriginalProgrammeCoverUiTest {
                         back()
                         assertPublished("archive-mini-art")
                         assertEquals("All surfaces use one cached publisher image", 1, count.get())
+                        assertEquals("Station surfaces use a different shared image", 1, stationCount.get())
                     }
                 }
             } finally { owner.closeAndDelete(database) }

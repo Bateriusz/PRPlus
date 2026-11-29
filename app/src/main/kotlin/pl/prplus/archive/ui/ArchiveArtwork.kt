@@ -88,7 +88,9 @@ internal fun ArchiveArtwork(
         val image = bitmap
         if (image != null) {
             val tag = if (station != null) "published-station-art:${station.sourceKey}" else "published-programme-art"
-            PublishedArtworkFrame(image, Modifier.matchParentSize().testTag(tag).then(identity))
+            Box(Modifier.matchParentSize().testTag(tag)) {
+                PublishedArtworkFrame(image, Modifier.matchParentSize().then(identity))
+            }
         } else Canvas(Modifier.matchParentSize().clip(RoundedCornerShape(14.dp)).then(identity)) {
             scale(size.width / 100f, size.height / 100f, pivot = Offset.Zero) {
                 when (design.motif) {

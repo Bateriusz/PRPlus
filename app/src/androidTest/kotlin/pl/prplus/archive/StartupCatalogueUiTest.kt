@@ -87,9 +87,17 @@ class StartupCatalogueUiTest {
                 ArchiveRepository(context, db).use { repository ->
                     assertEquals(0L, runBlocking { source.catalogueStatus(repository).counts.episodes })
                 }
+                ui.onNodeWithTag("archive-catalogue-progress").assertDoesNotExist()
+                ui.onNodeWithTag("archive-recover-index").assertDoesNotExist()
+                saveUiScreenshot("startup-home-episode-index")
+                openCatalogueStatus()
                 ui.onNodeWithTag("archive-screen").performScrollToNode(hasTestTag("archive-catalogue-progress"))
                 ui.onNodeWithTag("archive-catalogue-progress").assertIsDisplayed()
-                saveUiScreenshot("startup-home-episode-index")
+                assertEquals(8, calls.size)
+                ui.onNodeWithTag("archive-back").performClick()
+                ui.onNodeWithTag("archive-back").performClick()
+                ui.onNodeWithTag("archive-tab-home").assertIsDisplayed()
+                ui.onNodeWithTag("archive-catalogue-progress").assertDoesNotExist()
 
                 // Home and search respond even while the first episode request is held.
                 ui.onNodeWithTag("archive-search").performClick()
@@ -144,11 +152,14 @@ class StartupCatalogueUiTest {
                 ui.onNodeWithTag("archive-tab-home").assertIsDisplayed()
                 ui.onNodeWithTag("archive-startup").assertDoesNotExist()
                 val error = "Brak połączenia. Zapisane wyniki nadal są dostępne."
+                ui.onNodeWithText(error).assertDoesNotExist()
+                openCatalogueStatus()
                 ui.onNodeWithTag("archive-screen").performScrollToNode(hasText(error))
                 awaitText(error)
                 assertTrue(audio.requests.isEmpty())
                 activity.recreate()
-                ui.onNodeWithTag("archive-tab-home").assertIsDisplayed()
+                awaitText("Stan katalogu")
+                ui.onNodeWithTag("archive-tab-home").assertDoesNotExist()
                 assertEquals(1,calls.size)
                 offline.set(false)
                 ui.onNodeWithTag("archive-screen").performScrollToNode(hasText("Spróbuj ponownie"))
@@ -157,6 +168,13 @@ class StartupCatalogueUiTest {
                 assertFalse("Durable episode page one should not be reset", programme("chopin") in calls)
             }
         }
+    }
+
+    private fun openCatalogueStatus() {
+        ui.onNodeWithTag("archive-settings").performClick()
+        ui.onNodeWithTag("archive-screen").performScrollToNode(hasTestTag("archive-catalogue-status"))
+        ui.onNodeWithTag("archive-catalogue-status").performClick()
+        awaitText("Stan katalogu")
     }
 
     @Test fun previewOnColdShareNeverArmsStartupOrImports() {
