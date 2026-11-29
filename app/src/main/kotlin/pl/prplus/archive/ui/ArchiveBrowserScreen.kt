@@ -296,8 +296,7 @@ internal fun ArchiveBrowserScreen(
                             LinearProgressIndicator(Modifier.fillMaxWidth())
                             val message = if (state.work == ArchiveWork.IMPORT) R.string.archive_import_progress
                             else R.string.archive_progress
-                            val progressText = if (state.work == ArchiveWork.IMPORT) stringResource(message, state.progress)
-                            else stringResource(message, state.progress, ArchiveBrowserModel.REQUEST_BATCH)
+                            val progressText = stringResource(message, state.progress)
                             Text(
                                 progressText,
                                 Modifier.semantics { liveRegion = LiveRegionMode.Polite },
@@ -346,6 +345,18 @@ internal fun ArchiveBrowserScreen(
                                     row, playback, player, state.episodeHistory,
                                     openPlayer = { fullPlayer = true },
                                 )
+                                if (!row.hasMp3 && row.canCheckDetail) {
+                                    FilledTonalButton(model::checkEpisode, enabled = state.work == null,
+                                        modifier = Modifier.heightIn(min = 48.dp).testTag("episode-check-source")) {
+                                        Text(stringResource(R.string.archive_check_detail))
+                                    }
+                                    if (state.checkedEpisode == row.key) {
+                                        if (state.importError) {
+                                            SourceError(state.importStatus)
+                                            if (state.importStatus?.failure == null) Text(stringResource(R.string.archive_work_error))
+                                        } else Text(stringResource(R.string.archive_checked_no_reference))
+                                    }
+                                }
                             }
                             if (state.detail == null && !state.loading && !state.listError) {
                                 Text(stringResource(R.string.archive_not_found))
@@ -378,6 +389,17 @@ internal fun ArchiveBrowserScreen(
                                 }
                                 state.programmeImport?.let { imported ->
                                     Text(stringResource(R.string.archive_programme_episode_count, imported.indexedEpisodes))
+                                    imported.status.inventory?.let { inventory ->
+                                        Text(stringResource(R.string.archive_programme_references, inventory.references))
+                                        inventory.reportedArticles?.let { total ->
+                                            Text(stringResource(R.string.archive_programme_pages, inventory.observedPages,
+                                                inventory.expectedPages, total))
+                                        }
+                                        if (inventory.pending > 0 || inventory.gaps > 0)
+                                            Text(stringResource(R.string.archive_pending_pages, inventory.pending, inventory.gaps))
+                                        if (inventory.missing > 0 || inventory.unsupported > 0)
+                                            Text(stringResource(R.string.archive_missing_media, inventory.missing, inventory.unsupported))
+                                    }
                                     if (imported.complete) {
                                         Text(
                                             stringResource(R.string.archive_programme_import_complete),
@@ -390,12 +412,16 @@ internal fun ArchiveBrowserScreen(
                                     SourceError(state.importStatus)
                                     Text(stringResource(R.string.archive_import_partial_failed), color = MaterialTheme.colorScheme.error)
                                 }
-                                if (state.continuationLink != null) {
+                                state.programmeImport?.takeUnless { it.complete }?.let { info ->
+                                    val runningHere = state.work != null && state.activeImportRoute == state.route &&
+                                        !state.importError && state.importStatus?.checkpoint != null
                                     FilledTonalButton(
-                                        model::continueImport, Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                                        enabled = state.work == null,
+                                        model::continueImport,
+                                        Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("programme-fetch"),
+                                        enabled = state.work != ArchiveWork.IMPORT && !runningHere,
                                     ) {
-                                        Text(stringResource(R.string.archive_continue_link))
+                                        Text(stringResource(if (info.status.committedPages == 0L)
+                                            R.string.archive_fetch_programme else R.string.archive_continue_programme))
                                     }
                                 }
                             }
@@ -525,6 +551,14 @@ private fun IndexCard(state: ArchiveBrowserState, model: ArchiveBrowserModel, co
             if (status != null) {
                 val counts = status.counts
                 if (!compact) Text(stringResource(R.string.archive_counts, counts.stations, counts.programmes, counts.episodes))
+                status.inventory?.let {
+                    Text(stringResource(R.string.archive_inventory, it.directories, it.touched, it.programmes, it.completed,
+                        (it.programmes - it.completed).coerceAtLeast(0), it.gaps))
+                    Text(stringResource(R.string.archive_pending_pages, it.pending, it.gaps))
+                    Text(stringResource(R.string.archive_inventory_locators, it.references, counts.episodes))
+                    if (it.missing > 0 || it.unsupported > 0)
+                        Text(stringResource(R.string.archive_missing_media, it.missing, it.unsupported))
+                }
                 val observed = status.lastObservedAt ?: status.lastCompleteAt
                 Text(if (observed == null) stringResource(R.string.archive_no_freshness)
                 else stringResource(R.string.archive_freshness, formatInstant(observed)))
@@ -583,7 +617,13 @@ private fun EmptyList(state: ArchiveBrowserState) {
     @StringRes val label = when (state.route.kind) {
         ArchiveScreenKind.HOME, ArchiveScreenKind.CATALOGUE -> R.string.archive_empty_stations
         ArchiveScreenKind.STATION -> R.string.archive_empty_programmes
-        ArchiveScreenKind.PROGRAMME -> R.string.archive_empty_episodes
+        ArchiveScreenKind.PROGRAMME -> when {
+            state.programmeImport?.let { it.complete && it.status.inventory?.reportedArticles == 0 } == true ->
+                R.string.archive_empty_programme_confirmed
+            state.programmeImport?.let { it.status.committedPages == 0L && it.status.failure == null } == true ->
+                R.string.archive_programme_not_fetched
+            else -> R.string.archive_empty_episodes
+        }
         ArchiveScreenKind.SEARCH -> if (state.query.isBlank()) return else R.string.archive_empty_search
         else -> return
     }

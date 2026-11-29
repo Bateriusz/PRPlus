@@ -37,7 +37,7 @@ private fun ArchiveNamespace.syncKey(scope: String?): String =
 internal class InvalidPage(val failure: SourceFailure) : Exception()
 
 internal class ArchiveDatabase(context: Context, name: String?) :
-    SQLiteOpenHelper(context.applicationContext, name, null, 4) {
+    SQLiteOpenHelper(context.applicationContext, name, null, 5) {
 
     override fun onConfigure(db: SQLiteDatabase) {
         db.setForeignKeyConstraintsEnabled(true)
@@ -120,6 +120,7 @@ internal class ArchiveDatabase(context: Context, name: String?) :
             """.trimIndent(),
         )
         createProgrammeImports(db)
+        PublicLedger.create(db)
         db.execSQL("CREATE TABLE archive_cursor (source TEXT, cursor TEXT, PRIMARY KEY(source, cursor))")
         db.execSQL(
             """
@@ -131,13 +132,14 @@ internal class ArchiveDatabase(context: Context, name: String?) :
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        check(oldVersion in 1..3 && newVersion == 4)
+        check(oldVersion in 1..4 && newVersion == 5)
         if (oldVersion == 1) {
             db.execSQL("ALTER TABLE archive_sync ADD COLUMN skipped_listings INTEGER NOT NULL DEFAULT 0")
             db.execSQL("ALTER TABLE archive_sync ADD COLUMN last_observed_at INTEGER")
         }
         if (oldVersion < 3) createProgrammeImports(db)
-        createBrowseIndexes(db)
+        if (oldVersion < 4) createBrowseIndexes(db)
+        PublicLedger.create(db)
     }
 
     private fun createBrowseIndexes(db: SQLiteDatabase) {
@@ -257,6 +259,7 @@ internal class ArchiveDatabase(context: Context, name: String?) :
         page: ArchiveReply.Page,
         now: Instant,
         programmeRoute: ProgrammeRouteAdmission?,
+        publicReceipt: PublicPageReceipt?,
         checkActive: () -> Unit,
     ): SyncState? =
         try {
@@ -390,12 +393,22 @@ internal class ArchiveDatabase(context: Context, name: String?) :
                     // cancelled before a single valid page arrived.
                     db.rememberProgrammeImport(programmeRoute.programme, programmeRoute.confirmedPath)
                 }
+                publicReceipt?.let { PublicLedger.commit(db, it, now) }
                 db.writeState(progressed)
                 checkActive()
                 progressed
             }
         } catch (_: SQLiteConstraintException) {
             throw InvalidPage(SourceFailure.INVALID_METADATA)
+        }
+
+    internal fun choosePublicWork(directories: List<PublicStationDirectory>, selected: PublicCatalogueLink?, retryGaps: Boolean): PublicTicket? =
+        transaction { PublicLedger.choose(it, directories, selected, retryGaps) }
+
+    internal fun publicStatus(selected: PublicCatalogueLink?): IndexStatus =
+        transaction { db ->
+            val base = status(PublicRadioArchive.NAMESPACE)
+            PublicLedger.status(db, base, selected)
         }
 
     fun status(namespace: ArchiveNamespace, checkpointScope: String? = null): IndexStatus {

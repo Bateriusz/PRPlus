@@ -112,7 +112,7 @@ class ArchiveRepository(
                 is ArchiveReply.Page -> {
                     expected = try {
                         validate(response, expected)
-                        database.apply(expected, response, now(), scoped?.programmeRoute, coroutine::ensureActive)
+                        database.apply(expected, response, now(), scoped?.programmeRoute, (source as? PlannedObservation)?.receipt, coroutine::ensureActive)
                             ?: return@withContext database.status(namespace, checkpoint)
                     } catch (invalid: InvalidPage) {
                         database.reject(expected, invalid.failure)
@@ -124,6 +124,9 @@ class ArchiveRepository(
         }
         database.status(namespace, checkpoint)
     }
+
+    internal suspend fun <T> publicIndex(block: ArchiveDatabase.() -> T): T =
+        withContext(io) { database.block() }
 
     override fun close() = database.close()
 

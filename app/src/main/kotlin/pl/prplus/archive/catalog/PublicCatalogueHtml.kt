@@ -3,6 +3,7 @@ package pl.prplus.archive.catalog
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.intOrNull
@@ -19,6 +20,12 @@ internal object PublicCatalogueHtml {
     private val push = Regex("""<script(?:\s[^>]*)?>\s*self\.__next_f\.push\(([\s\S]*?)\)\s*</script>""")
     private val recordId = Regex("[a-f0-9]{1,8}")
     private val anchor = Regex("""<a\b[^>]*?\bhref="([^"]+)"[^>]*>""")
+
+    // Ordinary programme pages render an episode card as <a href=...><h4>title</h4></a>.
+    // This narrow shape supplies only an optional metadata lookup, never a media declaration.
+    private val detailCard = Regex(
+        """<a\s+href="([^"<>]{1,512})"[^<>]*>\s*<h4(?:\s[^<>]*)?>([^<>]{1,2048})</h4>\s*</a>""",
+    )
 
     fun directory(html: String, station: PublicStationDirectory): PublicDirectoryPage {
         val objects = extract(html, station.path, "categoryId")
@@ -74,7 +81,28 @@ internal object PublicCatalogueHtml {
             val row = it as? JsonObject ?: malformedListingRow()
             episode(row, station, programme)
         }
-        return PublicEpisodePage(listing.requiredText("showName", scoped = true), total, entries)
+        val unresolved = entries.filter { it.media !is ArchiveMedia.Reference }
+        val decorated = if (unresolved.isEmpty()) entries else {
+            // Repeated titles/links are not an identity. Offer no path if either side is
+            // ambiguous; the fetched detail must independently match the stored article ID.
+            val titles = entries.groupingBy(Episode::title).eachCount()
+            val wanted = unresolved.mapTo(mutableSetOf(), Episode::title).filter { titles[it] == 1 }.toSet()
+            val links = detailCard.findAll(html).mapNotNull { match ->
+                val title = match.groupValues[2].decodeCardText()
+                if (title !in wanted) return@mapNotNull null
+                val path = match.groupValues[1]
+                if (!path.startsWith(programme.path + "/odcinek/") || !EPISODE_LINK.matches(path)) return@mapNotNull null
+                title to path
+            }.distinct().toList()
+            val pathTitles = links.groupBy({ it.second }, { it.first })
+            val unique = links.groupBy({ it.first }, { it.second }).mapValues { it.value.singleOrNull() }
+            entries.map { entry ->
+                val detail = unique[entry.title]?.takeIf { pathTitles[it]?.size == 1 }
+                if (detail == null || entry.media is ArchiveMedia.Reference) entry
+                else entry.copy(provenance = ArchiveProvenance(detail))
+            }
+        }
+        return PublicEpisodePage(listing.requiredText("showName", scoped = true), total, decorated)
     }
 
     fun episodeDetail(html: String, link: PublicCatalogueLink): PublicEpisodeDetail {
@@ -100,19 +128,28 @@ internal object PublicCatalogueHtml {
     ): Episode {
         val parent = programme.programmeId(station)
         val articleId = row.number("articleId")?.takeIf { n -> n > 0 } ?: malformedListingRow()
-        val candidates = (row["sounds"] as? JsonArray)?.mapNotNull { sound ->
-            val locator = (sound as? JsonPrimitive)?.takeIf { it.isString }?.content ?: return@mapNotNull null
-            // Detail HTML still declares an old cleartext locator on the same host.
-            // Upgrade only that exact published host/path shape, never request HTTP.
+        val declarations = row["sounds"]
+        val sounds = declarations as? JsonArray
+        val parsed = sounds?.map { sound ->
+            val locator = (sound as? JsonPrimitive)?.takeIf { it.isString }?.content ?: return@map null
+            // Only the detail's observed old scheme on this exact host/path is supported.
+            // publicMp3Reference validates the entire resulting HTTPS URI; it performs no I/O.
             publicMp3Reference(
-                if (detailMediaId != null) locator.replaceFirst("http://static.prsa.pl/", "https://static.prsa.pl/")
-                else locator,
+                if (detailMediaId != null && locator.startsWith("http://static.prsa.pl/")) {
+                    "https://" + locator.removePrefix("http://")
+                } else locator,
             )
         }.orEmpty()
-        val media = if (detailMediaId == null) candidates.firstOrNull() else {
-            val selected = candidates.firstOrNull { it.locator == "mp3:$detailMediaId" }
-            if (selected == null && candidates.isNotEmpty()) malformedPublicCatalogue()
-            selected
+        val candidates = parsed.filterNotNull().distinct()
+        if (detailMediaId != null && candidates.isNotEmpty() &&
+            candidates.none { it.locator == "mp3:$detailMediaId" }
+        ) malformedPublicCatalogue()
+        val media = when {
+            candidates.size == 1 && null !in parsed -> candidates.single()
+            declarations == null || declarations == JsonNull || sounds?.isEmpty() == true -> ArchiveMedia.Unknown
+            // No proven standard for mapping several recordings to this article's single
+            // history/resume key. Never silently choose the first or persist an unsafe URL.
+            else -> ArchiveMedia.Unavailable(Unavailability.UNSUPPORTED_LOCATOR)
         }
         return Episode(
             id = ArchiveId(PublicRadioArchive.NAMESPACE, "${parent.sourceKey}:$articleId"),
@@ -120,10 +157,13 @@ internal object PublicCatalogueHtml {
             title = row.requiredText("title", scoped = true),
             broadcastTime = row.text("date")?.let(::broadcastTime),
             durationSeconds = row.number("duration")?.takeIf { it >= 0 }?.toLong(),
-            media = media ?: ArchiveMedia.Unknown,
+            media = media,
             provenance = ArchiveProvenance("article:$articleId"),
         )
     }
+
+    private fun String.decodeCardText() = replace("&quot;", "\"").replace("&#x27;", "'")
+        .replace("&#39;", "'").replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
 
     private fun malformedListingRow(): Nothing = throw PublicCatalogueRejection(
         SourceFailure.INVALID_METADATA, localListingFailure = true,

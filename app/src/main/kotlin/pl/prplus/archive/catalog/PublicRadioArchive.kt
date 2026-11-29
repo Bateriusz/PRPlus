@@ -30,7 +30,7 @@ class PublicRadioArchive private constructor(
         restart: Boolean = false,
     ): IndexStatus {
         require(maxPages in 1..40)
-        return repository.synchronize(this, RefreshMode.OBSERVATIONAL, restart, maxPages)
+        return advance(repository, null, maxPages, restart)
     }
 
     /**
@@ -46,13 +46,91 @@ class PublicRadioArchive private constructor(
         require(maxPages in 1..40)
         val link = PublicCatalogueLink.parse(url, directories)
             ?: throw IllegalArgumentException("Not a supported public programme or episode link")
-        return repository.synchronize(linkSource(link), RefreshMode.OBSERVATIONAL, restart, maxPages)
+        return if (link.episodePath == null) advance(repository, link, maxPages, restart)
+        else dispatch.withLock { repository.synchronize(linkSource(link), RefreshMode.OBSERVATIONAL, restart, maxPages) }
     }
 
     internal fun previewLink(url: String): PublicCatalogueLink? = PublicCatalogueLink.parse(url, directories)
 
     internal suspend fun importStatus(repository: ArchiveRepository, link: PublicCatalogueLink): IndexStatus =
-        repository.observationStatus(namespace, link.checkpointScope)
+        if (link.episodePath == null) programmeStatus(repository, link) else repository.observationStatus(namespace, link.checkpointScope)
+
+    internal suspend fun catalogueStatus(repository: ArchiveRepository): IndexStatus =
+        repository.publicIndex { publicStatus(null) }
+
+    internal suspend fun programmeStatus(repository: ArchiveRepository, link: PublicCatalogueLink): IndexStatus =
+        repository.publicIndex { publicStatus(link) }
+
+    internal suspend fun refreshProgramme(repository: ArchiveRepository, link: PublicCatalogueLink, restart: Boolean): PublicImportReceipt {
+        require(link.episodePath == null)
+        val state = advance(repository, link, 1, restart)
+        val key = EntryKey(EntryKind.PROGRAMME, link.programme.programmeId(link.station))
+        return PublicImportReceipt(state, key.takeIf { state.failure == null && repository.entry(it) != null })
+    }
+
+    /** Only a unique publisher-emitted same-programme detail link attached to the persisted article. */
+    internal suspend fun refreshEpisode(repository: ArchiveRepository, episode: Episode): PublicImportReceipt? {
+        val stored = repository.entry(episode.key) as? Episode ?: return null
+        val path = stored.provenance?.catalogueRef?.takeIf { it.startsWith('/') } ?: return null
+        val link = previewLink("https://www.polskieradio.pl$path") ?: return null
+        if (link.episodePath != path || link.programme.programmeId(link.station) != stored.programme) return null
+        val source = linkSource(link) { if (it != stored.key) malformedPublicCatalogue() }
+        val state = dispatch.withLock { repository.synchronize(source, RefreshMode.OBSERVATIONAL, true, 1) }
+        return PublicImportReceipt(state, stored.key.takeIf { state.failure == null })
+    }
+
+    private suspend fun advance(
+        repository: ArchiveRepository, selected: PublicCatalogueLink?, maxPages: Int, restart: Boolean,
+    ): IndexStatus = dispatch.withLock {
+        repeat(maxPages) { i ->
+            val ticket = repository.publicIndex { choosePublicWork(directories, selected, i == 0 && restart) }
+                ?: return@withLock repository.publicIndex { publicStatus(selected) }
+            val work = plannedSource(ticket)
+            val result = repository.synchronize(work, RefreshMode.OBSERVATIONAL, restart = true, maxPages = 1)
+            val view = repository.publicIndex { publicStatus(selected) }
+            if (result.failure != null) return@withLock view.copy(failure=result.failure, retryNotBefore=result.retryNotBefore)
+            if (work.receipt?.gap != null && selected != null && ticket.path !=
+                repository.programmeImportPath(selected.programme.programmeId(selected.station))) {
+                return@withLock view.copy(failure = work.receipt?.gap)
+            }
+            if (view.checkpoint == null) return@withLock view
+        }
+        repository.publicIndex { publicStatus(selected) }
+    }
+
+    private fun plannedSource(ticket: PublicTicket): PlannedObservation = object : PlannedObservation {
+        override val namespace = NAMESPACE
+        override val checkpointScope = PLANNER_SCOPE
+        override var receipt: PublicPageReceipt? = null
+        override val programmeRoute = if (ticket.category != 0) ProgrammeRouteAdmission(
+            ArchiveId(namespace,"${ticket.station.id}:${ticket.category}"),ticket.path,
+        ) else null
+
+        override suspend fun fetch(request: ArchiveRequest): ArchiveReply = try {
+            check(request.cursor == null)
+            val html = transport.read(ticket.document,clock)
+            val station = ticket.station
+            val entries = if (ticket.category == 0) {
+                val programmes = PublicCatalogueHtml.directory(html,station).programmes
+                receipt = PublicPageReceipt(ticket,programmes)
+                listOf(station.entry()) + programmes.mapNotNull { it.entry(station) }
+            } else {
+                val programme = PublicProgrammeLink(ticket.category,ticket.path)
+                val listing = PublicCatalogueHtml.episodes(html,station,programme,ticket.page)
+                receipt = PublicPageReceipt(ticket,reported = listing.reportedTotal)
+                listOf(station.entry(),checkNotNull(programme.copy(title=listing.showName).entry(station))) + listing.episodes
+            }
+            ArchiveReply.Page(CONTRACT_VERSION,entries,null)
+        } catch (failure: PublicCatalogueRejection) {
+            if (failure.failure in setOf(SourceFailure.INVALID_METADATA,SourceFailure.COVERAGE_MISMATCH,SourceFailure.REVISION_CHANGED)) {
+                receipt = PublicPageReceipt(ticket,gap=failure.failure)
+                ArchiveReply.Page(CONTRACT_VERSION,emptyList(),null,skippedListing=true)
+            } else ArchiveReply.Rejected(failure.failure,failure.retryNotBefore)
+        } catch (_: IllegalArgumentException) {
+            receipt = PublicPageReceipt(ticket,gap=SourceFailure.INVALID_METADATA)
+            ArchiveReply.Page(CONTRACT_VERSION,emptyList(),null,skippedListing=true)
+        }
+    }
 
     internal suspend fun importForNavigation(
         repository: ArchiveRepository,
@@ -61,8 +139,13 @@ class PublicRadioArchive private constructor(
         restart: Boolean,
     ): PublicImportReceipt {
         require(maxPages in 1..40)
+        if (link.episodePath == null) {
+            val status = advance(repository, link, maxPages, restart)
+            val key = EntryKey(EntryKind.PROGRAMME,link.programme.programmeId(link.station))
+            return PublicImportReceipt(status,key.takeIf { status.failure == null && repository.entry(it) != null })
+        }
         var observed: EntryKey? = null
-        val status = repository.synchronize(linkSource(link) { observed = it }, RefreshMode.OBSERVATIONAL, restart, maxPages)
+        val status = dispatch.withLock { repository.synchronize(linkSource(link) { observed = it }, RefreshMode.OBSERVATIONAL, restart, maxPages) }
         val expected = if (link.episodePath == null) EntryKey(EntryKind.PROGRAMME, link.programme.programmeId(link.station))
         else observed
         val committed = expected?.takeIf { status.failure == null && repository.entry(it) != null }
@@ -202,6 +285,9 @@ class PublicRadioArchive private constructor(
         ArchiveReply.Page(CONTRACT_VERSION, entries, cursor?.encode())
 
     companion object {
+        /** Cross-instance arbitration includes checkpoint selection, fetch and atomic commit. */
+        private val dispatch = Mutex()
+        internal const val PLANNER_SCOPE = "public-ledger-v1"
         val NAMESPACE = ArchiveNamespace("polskie-radio-public-web")
         private const val CONTRACT_VERSION = "public-station-listings-v1"
 
