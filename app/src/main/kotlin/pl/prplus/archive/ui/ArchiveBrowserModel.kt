@@ -29,7 +29,7 @@ import pl.prplus.archive.catalog.SourceFailure
 import pl.prplus.archive.library.ListeningHistory
 import pl.prplus.archive.library.PersonalLibrary
 
-internal enum class ArchiveScreenKind { HOME, CATALOGUE, SEARCH, STATION, PROGRAMME, EPISODE, IMPORT, FAVOURITES, HISTORY, SETTINGS }
+internal enum class ArchiveScreenKind { HOME, CATALOGUE, SEARCH, STATION, PROGRAMME, EPISODE, IMPORT, FAVOURITES, HISTORY, SETTINGS, CATALOGUE_STATUS }
 
 internal enum class ArchiveTab(val root: ArchiveRoute) {
     HOME(ArchiveRoute.Home), CATALOGUE(ArchiveRoute.Catalogue), FAVOURITES(ArchiveRoute.Favourites), HISTORY(ArchiveRoute.History),
@@ -51,6 +51,7 @@ internal data class ArchiveRoute(val kind: ArchiveScreenKind, val id: String? = 
         val Search = ArchiveRoute(ArchiveScreenKind.SEARCH)
         val Catalogue = ArchiveRoute(ArchiveScreenKind.CATALOGUE)
         val Settings = ArchiveRoute(ArchiveScreenKind.SETTINGS)
+        val CatalogueStatus = ArchiveRoute(ArchiveScreenKind.CATALOGUE_STATUS)
         val Import = ArchiveRoute(ArchiveScreenKind.IMPORT)
         val Favourites = ArchiveRoute(ArchiveScreenKind.FAVOURITES)
         val History = ArchiveRoute(ArchiveScreenKind.HISTORY)
@@ -138,7 +139,7 @@ internal class ArchiveBrowserModel(
             .orEmpty().mapNotNull(ArchiveRoute::decode).takeIf { it.firstOrNull() == tab.root }
             ?: listOf(tab.root)
 
-    private fun isOverlay() = stack.any { it in listOf(ArchiveRoute.Search, ArchiveRoute.Import, ArchiveRoute.Settings) }
+    private fun isOverlay() = stack.any { it in listOf(ArchiveRoute.Search, ArchiveRoute.Import, ArchiveRoute.Settings, ArchiveRoute.CatalogueStatus) }
     private val initialText = saved.get<String>(LINK).orEmpty()
     private val _state = MutableStateFlow(
         ArchiveBrowserState(
@@ -265,6 +266,7 @@ internal class ArchiveBrowserModel(
 
     fun search() = navigate(ArchiveRoute.Search)
     fun settings() = navigate(ArchiveRoute.Settings)
+    fun catalogueStatus() = navigate(ArchiveRoute.CatalogueStatus)
     fun open(row: ArchiveRow) = navigate(ArchiveRoute.from(row.key))
 
     fun selectTab(target: ArchiveTab) {

@@ -512,6 +512,16 @@ internal class ArchiveDatabase(context: Context, name: String?) :
         """.trimIndent(), arrayOf(match, limit.toString()),
     ).use(::readEntries)
 
+    /** Scope before LIMIT so episode-heavy results cannot hide programme matches. */
+    fun searchProgrammes(match: String, namespace: ArchiveNamespace, limit: Int): List<ArchiveEntry> =
+        readableDatabase.rawQuery(
+            """
+            SELECT e.* FROM archive_fts JOIN archive_entry e ON e.row_id=archive_fts.docid
+            WHERE archive_fts MATCH ? AND e.source=? AND e.kind='PROGRAMME'
+            ORDER BY e.title COLLATE NOCASE, e.source_id LIMIT ?
+            """.trimIndent(), arrayOf(match, namespace.value, limit.toString()),
+        ).use(::readEntries)
+
     fun programmeEpisodeCount(programme: ArchiveId): Long = readableDatabase.rawQuery(
         "SELECT COUNT(*) FROM archive_entry WHERE source=? AND kind='EPISODE' AND parent_kind='PROGRAMME' AND parent_id=?",
         arrayOf(programme.namespace.value, programme.sourceKey),

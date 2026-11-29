@@ -20,6 +20,8 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import android.graphics.Bitmap
 import pl.prplus.archive.catalog.PublicArtwork
+import pl.prplus.archive.catalog.PublicStationLogos
+import pl.prplus.archive.catalog.Station
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -40,10 +42,21 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import pl.prplus.archive.catalog.ArchiveId
 
-/** A programme's published image, with the original on-device cover as fallback. */
+/** Station artwork has its own identity and never inherits a programme image. */
 @Composable
-internal fun ArchiveArtwork(title: String, modifier: Modifier = Modifier, programme: ArchiveId? = null, artworkRef: String? = null) {
-    val reference = artworkRef?.takeIf { programme != null && PublicArtwork.url(it) != null }
+internal fun ArchiveEntryArtwork(row: ArchiveRow, modifier: Modifier = Modifier) {
+    val station = row.entry as? Station
+    ArchiveArtwork(row.programme ?: row.entry.title, modifier, row.artworkProgramme, row.artworkRef, station?.id)
+}
+
+/** A published image, with the original on-device cover as fallback. */
+@Composable
+internal fun ArchiveArtwork(
+    title: String, modifier: Modifier = Modifier, programme: ArchiveId? = null,
+    artworkRef: String? = null, station: ArchiveId? = null,
+) {
+    val reference = if (station != null) PublicStationLogos.reference(station)
+        else artworkRef?.takeIf { programme != null && PublicArtwork.url(it) != null }
     val context = LocalContext.current
     val owner = remember(context) { context.artworkLifecycleOwner() }
     val scope = rememberCoroutineScope()
@@ -71,14 +84,12 @@ internal fun ArchiveArtwork(title: String, modifier: Modifier = Modifier, progra
     }
     val design = remember(programme, title) { programmeCoverDesign(programme, title) }
     val identity = programme?.let { Modifier.testTag(programmeCoverTag(it)) } ?: Modifier
-    Box(modifier.aspectRatio(1f).clip(RoundedCornerShape(14.dp))) {
+    Box(modifier.aspectRatio(1f)) {
         val image = bitmap
         if (image != null) {
-            Box(Modifier.matchParentSize().testTag("published-programme-art")) {
-                Image(image.asImageBitmap(), contentDescription = null,
-                    modifier = Modifier.matchParentSize().then(identity), contentScale = ContentScale.Crop)
-            }
-        } else Canvas(Modifier.matchParentSize().then(identity)) {
+            val tag = if (station != null) "published-station-art:${station.sourceKey}" else "published-programme-art"
+            PublishedArtworkFrame(image, Modifier.matchParentSize().testTag(tag).then(identity))
+        } else Canvas(Modifier.matchParentSize().clip(RoundedCornerShape(14.dp)).then(identity)) {
             scale(size.width / 100f, size.height / 100f, pivot = Offset.Zero) {
                 when (design.motif) {
                     CoverMotif.VINYL_PICK -> vinylPick()
@@ -88,6 +99,14 @@ internal fun ArchiveArtwork(title: String, modifier: Modifier = Modifier, progra
             }
         }
     }
+}
+
+// No fill or clip: Fit preserves every source pixel and the surrounding
+// surface remains visible through the unoccupied space and image alpha.
+@Composable
+internal fun PublishedArtworkFrame(image: Bitmap, modifier: Modifier = Modifier) {
+    Image(image.asImageBitmap(), contentDescription = null, modifier = modifier,
+        alignment = androidx.compose.ui.Alignment.Center, contentScale = ContentScale.Fit)
 }
 
 private fun Context.artworkLifecycleOwner(): LifecycleOwner? {

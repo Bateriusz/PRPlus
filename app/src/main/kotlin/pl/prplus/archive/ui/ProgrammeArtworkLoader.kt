@@ -17,6 +17,7 @@ import okhttp3.CookieJar
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import pl.prplus.archive.catalog.PublicArtwork
+import pl.prplus.archive.catalog.PublicStationLogos
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.util.concurrent.TimeUnit
@@ -29,7 +30,7 @@ internal class ProgrammeArtworkCache(private val fetch: suspend (String) -> Bitm
     private val failures = LruCache<String, Long>(256)
     private val serial = Mutex()
     suspend fun load(reference: String): Bitmap? {
-        val url = PublicArtwork.url(reference) ?: return null
+        val url = PublicStationLogos.url(reference) ?: PublicArtwork.url(reference) ?: return null
         return serial.withLock {
             pictures.get(url)?.let { return@withLock it }
             val now = SystemClock.elapsedRealtime()

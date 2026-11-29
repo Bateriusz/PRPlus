@@ -80,7 +80,7 @@ internal class LocalArchiveBrowserData(
         decorate(listOfNotNull(repository.entry(key))).singleOrNull()
 
     override suspend fun search(query: String, limit: Int): List<ArchiveRow> =
-        decorate(repository.search(query, limit))
+        decorate(repository.searchProgrammes(namespace, query, limit))
 
     override fun preview(raw: String): ArchiveLinkPreview? = public.previewLink(raw)?.asPreview()
 

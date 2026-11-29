@@ -269,6 +269,7 @@ internal fun StationChips(
         items(stations, key = { it.key.id.sourceKey }) { station ->
             FilterChip(active == station.key.id.sourceKey, onClick = { select(station) },
                 label = { Text(station.entry.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                leadingIcon = { ArchiveEntryArtwork(station, Modifier.size(32.dp)) },
                 modifier = Modifier.heightIn(min = 48.dp).testTag("station-chip:${station.key.id.sourceKey}"))
         }
     }
