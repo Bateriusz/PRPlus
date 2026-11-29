@@ -80,7 +80,9 @@ internal object PublicLedger {
     private fun changedRoute(db: SQLiteDatabase, key: Array<String>) {
         // An alias for the same category can describe an entirely different order, even
         // with the same count and no article overlap. Reobserve *every* offset.
-        db.execSQL("UPDATE public_page SET outcome=NULL WHERE station=? AND category=?",key)
+        db.execSQL("UPDATE public_lane SET reported=NULL WHERE station=? AND category=?",key)
+        db.execSQL("DELETE FROM public_page WHERE station=? AND category=? AND page>1",key)
+        db.execSQL("UPDATE public_page SET outcome=NULL WHERE station=? AND category=? AND page=1",key)
         db.execSQL("DELETE FROM public_seen WHERE station=? AND category=?",key)
         db.execSQL("DELETE FROM public_repair WHERE station=? AND category=?",key)
     }
@@ -131,6 +133,7 @@ internal object PublicLedger {
         val prior = db.rawQuery("SELECT path,reported FROM public_lane WHERE station=? AND category=?", key)
             .use { if (it.moveToFirst()) it.getString(0) to (if (it.isNull(1)) null else it.getInt(1)) else null }
         val accepted = prior?.first
+        val previousTotal = prior?.second?.takeIf { accepted == t.path }
         // Never replace a known route or poison its successful checkpoint when a pasted alias fails.
         if (receipt.gap != null && accepted != t.path) return
         admit(db, t.station.id,t.category,t.path)
@@ -152,14 +155,14 @@ internal object PublicLedger {
             }
             receipt.reported?.let { total ->
                 val last = maxOf(1, (total + EPISODES_PER_PAGE - 1) / EPISODES_PER_PAGE)
-                if (total != prior?.second) {
+                if (total != previousTotal) {
                     db.execSQL("UPDATE public_lane SET reported=? WHERE station=? AND category=?", arrayOf<Any>(total,*key))
                     // Never delete archive entries on disappearance or shifting offset pages.
                     db.execSQL("DELETE FROM public_page WHERE station=? AND category=? AND page>?", arrayOf<Any>(*key,last))
                     db.execSQL("""WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<?)
                         INSERT OR IGNORE INTO public_page(station,category,page) SELECT ?,?,i FROM n""", arrayOf<Any>(last,*key))
                 }
-                val changed = prior?.second != null && total != prior.second
+                val changed = previousTotal != null && total != previousTotal
                 // A repeat article on two different offsets is direct evidence of a moving page
                 // boundary, even when total stayed constant. Revisit earlier pages as well.
                 val ids = receipt.articles.distinct()

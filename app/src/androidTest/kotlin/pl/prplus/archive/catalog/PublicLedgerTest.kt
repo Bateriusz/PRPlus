@@ -149,6 +149,36 @@ class PublicLedgerTest {
         Unit
     }
 
+    @Test fun failedFirstPageAfterRenameNeverBorrowsTheOriginalRoutesTailOrDenominator() = runBlocking {
+        val name="public-unproven-tail-${UUID.randomUUID()}.db"
+        val old=path("dwojka",755)
+        val renamed=old.replace("programme,","renamed,")
+        val calls=mutableListOf<String>()
+        val source=PublicRadioArchive.withTransport(PublicCatalogueTransport { route,_ ->
+            calls+=route
+            when {
+                route=="/dwojka/audycje" -> catalogue(route).replace(old,renamed)
+                route.startsWith(renamed) -> throw PublicCatalogueRejection(SourceFailure.INVALID_METADATA,localListingFailure=true)
+                else -> catalogue(route)
+            }
+        },listOf(sites[1]),clock)
+        try {
+            ArchiveRepository(context,name,clock).use { repo ->
+                source.importLink(repo,"https://www.polskieradio.pl"+old,4)
+                assertEquals(22L,source.catalogueStatus(repo).counts.episodes)
+                calls.clear()
+                val status=source.refresh(repo,8)
+                assertEquals(listOf("/dwojka/audycje",renamed),calls)
+                val selected=source.programmeStatus(repo,source.previewLink("https://www.polskieradio.pl"+renamed)!!)
+                assertEquals(1,selected.inventory!!.expectedPages)
+                assertNull(selected.inventory!!.reportedArticles)
+                assertEquals(1,status.inventory!!.gaps)
+                assertEquals(22L,status.counts.episodes)
+            }
+        } finally { context.deleteDatabase(name) }
+        Unit
+    }
+
     @Test fun changingOffsetsRevisitEarlierMissingArticlesAndBoundNeverStableSources() = runBlocking {
         val programme=path("dwojka",755)
         for (scenario in listOf("growth","constant_overlap","unstable")) {
