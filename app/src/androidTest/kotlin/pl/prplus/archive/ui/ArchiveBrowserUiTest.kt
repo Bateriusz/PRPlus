@@ -455,17 +455,29 @@ class ArchiveBrowserUiTest {
     }
 
     @Test
-    fun homePersonalUpdatesDoNotRequeryStatusOrResortTheArchive() {
+    fun homeFavouritesUpdateWithoutRereadingTheProgrammeCatalogue() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val name = "prp10-shelf-${UUID.randomUUID()}.db"
         val store = PersonalLibraries.get(context, name)
         try {
             launch(store)
-            val before = ui.runOnIdle { fixture.statusCalls to fixture.globalEpisodeReads }
-            assertEquals(1 to 1, before)
+            ui.waitUntil(8_000) { model.state.value.homeLibraryReady }
+            fun assertSingleCatalogueLoad() = ui.runOnIdle {
+                assertEquals("Home reads catalogue status once", 1, fixture.statusCalls)
+                // Programme-first Home must neither scan episodes nor reload the archive for a Room update.
+                assertEquals(mapOf(EntryKind.STATION to 1, EntryKind.PROGRAMME to 1), fixture.globalRowReads)
+            }
+            val programmes = ui.runOnIdle {
+                val shelves = model.state.value.shelves
+                assertTrue(shelves.favourites.isEmpty())
+                assertTrue(shelves.programmes.isNotEmpty())
+                shelves.programmes
+            }
+            assertSingleCatalogueLoad()
             runBlocking { store.toggleFavourite(fixture.knownProgramme) }
             ui.waitUntil(8_000) { model.state.value.shelves.favourites.any { it.id == fixture.knownProgramme.id } }
-            assertEquals(before, ui.runOnIdle { fixture.statusCalls to fixture.globalEpisodeReads })
+            assertSingleCatalogueLoad()
+            assertEquals(programmes, ui.runOnIdle { model.state.value.shelves.programmes })
         } finally {
             ui.runOnIdle { model.viewModelScope.cancel() }
             runBlocking { PersonalLibraries.takeForTest(name)?.close() }
@@ -625,7 +637,7 @@ class ArchiveBrowserUiTest {
         private var failure: SourceFailure? = null
         var fourthRowsGate: CompletableDeferred<Unit>? = null
         var statusCalls = 0
-        var globalEpisodeReads = 0
+        val globalRowReads = mutableMapOf<EntryKind, Int>()
 
         override suspend fun status(): IndexStatus {
             statusCalls++
@@ -650,7 +662,7 @@ class ArchiveBrowserUiTest {
                     ArchiveRow(Episode(id("${parent.id.sourceKey}-$it"), parent.id, "Episode $it"))
                 }
             }
-            if (kind == EntryKind.EPISODE && parent == null) globalEpisodeReads++
+            if (parent == null) globalRowReads[kind] = globalRowReads.getOrDefault(kind, 0) + 1
             if (kind == EntryKind.PROGRAMME && parent?.id == fourth.id) fourthRowsGate?.await()
             return indexed.filter {
                 it.key.kind == kind && when (it) {
