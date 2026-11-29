@@ -257,7 +257,8 @@ internal object PublicCatalogueHtml {
     // borrow a random host portrait, episode image or site-wide logo.
     private fun programmeArtwork(row: JsonObject): String? {
         val fields = listOf("showImage", "showImageUrl", "image", "imageUrl", "cover", "coverUrl",
-            "coverImage", "thumbnail", "photo", "picture")
+            "coverImage", "thumbnail", "photo", "picture", "mainImage", "mainImageUrl",
+            "imageSrc", "photoUrl", "thumbnailUrl", "pictureUrl")
         return PublicArtwork.unique(fields.flatMap { field ->
             when (val value = row[field]) {
                 is JsonPrimitive -> listOf(PublicArtwork.reference(value.takeIf { it.isString }?.content))

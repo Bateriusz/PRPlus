@@ -58,7 +58,7 @@ internal object PublicArtwork {
 
     // Different sizes of the same publisher asset are not competing artwork.
     fun unique(references: Iterable<String?>): String? {
-        val valid = references.filterNotNull().distinct()
+        val valid = references.filterNotNull().filter { url(it) != null }.distinct()
         val assets = valid.groupBy { tokenPattern.matchEntire(it)?.groupValues?.get(1) }
         return assets.values.singleOrNull()?.firstOrNull()
     }
@@ -70,7 +70,9 @@ internal object PublicArtwork {
                 m.groupValues[1].lowercase() to m.groupValues[2].ifEmpty { m.groupValues[3] }
             }
             val title = attrs["alt"]?.unescape()?.trim()?.takeIf(String::isNotBlank) ?: return@mapNotNull null
-            val ref = reference(attrs["src"]) ?: reference(attrs["data-src"]) ?: return@mapNotNull null
+            val ref = reference(attrs["src"]) ?: reference(attrs["data-src"]) ?:
+                unique(attrs["srcset"].orEmpty().split(',').map { reference(it.trim().substringBefore(' ')) })
+                ?: return@mapNotNull null
             title to ref
         }.groupBy({ it.first }, { it.second })
     }

@@ -1,6 +1,9 @@
 package pl.prplus.archive.playback
 
 import android.content.Context
+import android.graphics.Bitmap
+import pl.prplus.archive.ui.ProgrammeArtworkCache
+import pl.prplus.archive.ui.ProgrammeArtworkLoader
 import androidx.media3.common.Player
 import pl.prplus.archive.catalog.ArchiveId
 import pl.prplus.archive.catalog.ArchiveRepository
@@ -17,6 +20,7 @@ internal object LocalPlaybackFixture {
         val observePlayer: (Player) -> Unit = {},
         val onServiceCreated: () -> Unit = {},
         val catalogue: PublicRadioArchive? = null,
+        val artworkCache: ProgrammeArtworkCache? = null,
     )
 
     @Volatile
@@ -52,3 +56,9 @@ internal object LocalCatalogueTesting { var offlineInstrumentation = false }
 internal fun appPublicCatalogue() = LocalPlaybackFixture.configuration?.catalogue ?: PublicRadioArchive()
 internal fun startupCatalogueEnabled() = !LocalCatalogueTesting.offlineInstrumentation ||
     LocalPlaybackFixture.configuration?.catalogue != null
+
+internal suspend fun loadAppProgrammeArtwork(reference: String): Bitmap? {
+    LocalPlaybackFixture.configuration?.artworkCache?.let { return it.load(reference) }
+    if (LocalCatalogueTesting.offlineInstrumentation) return null
+    return ProgrammeArtworkLoader.load(reference)
+}

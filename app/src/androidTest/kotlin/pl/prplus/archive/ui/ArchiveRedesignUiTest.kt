@@ -347,6 +347,7 @@ class ArchiveRedesignUiTest {
                 ui.onNodeWithTag("archive-full-player").assertIsDisplayed()
                 eventually { server.requests.isNotEmpty() }
                 ui.onNodeWithTag("archive-back").performClick()
+                repeat(3) { ui.onNodeWithTag("archive-back").performClick() }
                 tapChecked(activity, "archive-mini-toggle")
                 tapChecked(activity, "archive-search")
                 ui.onNodeWithTag("archive-query").assertIsDisplayed().performClick()

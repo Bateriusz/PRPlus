@@ -3,8 +3,19 @@ package pl.prplus.archive.ui
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
-import androidx.compose.runtime.produceState
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
+import android.content.Context
+import android.content.ContextWrapper
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.LifecycleOwner
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import pl.prplus.archive.playback.loadAppProgrammeArtwork
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import android.graphics.Bitmap
@@ -33,18 +44,40 @@ import pl.prplus.archive.catalog.ArchiveId
 @Composable
 internal fun ArchiveArtwork(title: String, modifier: Modifier = Modifier, programme: ArchiveId? = null, artworkRef: String? = null) {
     val reference = artworkRef?.takeIf { programme != null && PublicArtwork.url(it) != null }
-    val bitmap = key(reference) {
-        val loaded by produceState<Bitmap?>(null, reference) {
-            value = reference?.let { ProgrammeArtworkLoader.load(it) }
+    val context = LocalContext.current
+    val owner = remember(context) { context.artworkLifecycleOwner() }
+    val scope = rememberCoroutineScope()
+    var bitmap by remember(reference) { mutableStateOf<Bitmap?>(null) }
+    DisposableEffect(reference, owner) {
+        var request: Job? = null
+        fun start() {
+            if (reference != null && bitmap == null && request?.isActive != true) {
+                request = scope.launch { bitmap = loadAppProgrammeArtwork(reference) }
+            }
         }
-        loaded
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START -> start()
+                Lifecycle.Event.ON_STOP, Lifecycle.Event.ON_DESTROY -> request?.cancel()
+                else -> Unit
+            }
+        }
+        owner?.lifecycle?.addObserver(observer)
+        if (owner?.lifecycle?.currentState?.isAtLeast(Lifecycle.State.STARTED) == true) start()
+        onDispose {
+            owner?.lifecycle?.removeObserver(observer)
+            request?.cancel()
+        }
     }
     val design = remember(programme, title) { programmeCoverDesign(programme, title) }
     val identity = programme?.let { Modifier.testTag(programmeCoverTag(it)) } ?: Modifier
     Box(modifier.aspectRatio(1f).clip(RoundedCornerShape(14.dp))) {
-        if (bitmap != null) {
-            Image(bitmap.asImageBitmap(), contentDescription = null,
-                modifier = Modifier.matchParentSize().then(identity), contentScale = ContentScale.Crop)
+        val image = bitmap
+        if (image != null) {
+            Box(Modifier.matchParentSize().testTag("published-programme-art")) {
+                Image(image.asImageBitmap(), contentDescription = null,
+                    modifier = Modifier.matchParentSize().then(identity), contentScale = ContentScale.Crop)
+            }
         } else Canvas(Modifier.matchParentSize().then(identity)) {
             scale(size.width / 100f, size.height / 100f, pivot = Offset.Zero) {
                 when (design.motif) {
@@ -54,6 +87,16 @@ internal fun ArchiveArtwork(title: String, modifier: Modifier = Modifier, progra
                 }
             }
         }
+    }
+}
+
+private fun Context.artworkLifecycleOwner(): LifecycleOwner? {
+    var current: Context = this
+    while (true) {
+        if (current is LifecycleOwner) return current
+        val next = (current as? ContextWrapper)?.baseContext ?: return null
+        if (next === current) return null
+        current = next
     }
 }
 

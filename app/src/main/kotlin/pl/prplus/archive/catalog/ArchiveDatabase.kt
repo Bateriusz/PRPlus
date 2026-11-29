@@ -37,7 +37,7 @@ private fun ArchiveNamespace.syncKey(scope: String?): String =
 internal class InvalidPage(val failure: SourceFailure) : Exception()
 
 internal class ArchiveDatabase(context: Context, name: String?) :
-    SQLiteOpenHelper(context.applicationContext, name, null, 7) {
+    SQLiteOpenHelper(context.applicationContext, name, null, 8) {
 
     override fun onConfigure(db: SQLiteDatabase) {
         db.setForeignKeyConstraintsEnabled(true)
@@ -132,7 +132,7 @@ internal class ArchiveDatabase(context: Context, name: String?) :
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        check(oldVersion in 1..6 && newVersion == 7)
+        check(oldVersion in 1..7 && newVersion == 8)
         if (oldVersion == 1) {
             db.execSQL("ALTER TABLE archive_sync ADD COLUMN skipped_listings INTEGER NOT NULL DEFAULT 0")
             db.execSQL("ALTER TABLE archive_sync ADD COLUMN last_observed_at INTEGER")
@@ -144,6 +144,15 @@ internal class ArchiveDatabase(context: Context, name: String?) :
         // Pre-review v5 kept totals but no article spans, so a completed or partial range
         // cannot prove its boundary composition. Preserve entries, refresh tickets on consent.
         if (oldVersion == 5) db.execSQL("UPDATE public_page SET outcome=NULL WHERE category!=0 AND outcome='OK'")
+        // Older public indices did not observe programme artwork. Re-observe
+        // only already-successful first pages once, after the next directory splash.
+        // Never clear episode records, deeper receipts or personal history.
+        if (oldVersion >= 6) db.execSQL("""UPDATE public_page SET outcome=NULL
+            WHERE category!=0 AND page=1 AND outcome='OK' AND EXISTS (
+                SELECT 1 FROM archive_entry e WHERE e.source=? AND e.kind='PROGRAMME'
+                AND e.source_id=public_page.station||':'||public_page.category
+                AND (e.artwork_ref IS NULL OR e.artwork_ref NOT LIKE 'pr-art:%')
+            )""", arrayOf(PublicRadioArchive.NAMESPACE.value))
     }
 
     private fun createBrowseIndexes(db: SQLiteDatabase) {
@@ -303,9 +312,18 @@ internal class ArchiveDatabase(context: Context, name: String?) :
                         // Scoped and directory passes may observe the same IDs. The
                         // authoritative generation column is never used as a snapshot here.
                         val observed = when (entry) {
-                            is Programme -> entry.copy(
-                                presenters = entry.presenters.ifEmpty { (prior?.second as? Programme)?.presenters.orEmpty() },
-                            )
+                            is Programme -> {
+                                val old = prior?.second as? Programme
+                                val provenance = entry.provenance
+                                val artwork = old?.provenance?.artworkRef
+                                entry.copy(
+                                    presenters = entry.presenters.ifEmpty { old?.presenters.orEmpty() },
+                                    provenance = if (entry.id.namespace == PublicRadioArchive.NAMESPACE &&
+                                        provenance != null && provenance.artworkRef == null &&
+                                        PublicArtwork.url(artwork) != null
+                                    ) provenance.copy(artworkRef = artwork) else provenance,
+                                )
+                            }
                             is Episode -> {
                                 val old = prior?.second as? Episode
                                 // A listing can omit a locator supplied by the exact verified article
@@ -658,11 +676,7 @@ internal class ArchiveDatabase(context: Context, name: String?) :
             put("media_reference", (episode?.media as? ArchiveMedia.Reference)?.locator)
             put("unavailable_reason", (episode?.media as? ArchiveMedia.Unavailable)?.reason?.name)
             put("catalogue_ref", entry.provenance?.catalogueRef)
-            // A programme's confirmed image is shared by all episodes. Later
-            // listing pages or a directory without image metadata must not erase it.
-            if (entry !is Programme || entry.id.namespace != PublicRadioArchive.NAMESPACE || entry.provenance?.artworkRef != null) {
-                put("artwork_ref", entry.provenance?.artworkRef)
-            }
+            put("artwork_ref", entry.provenance?.artworkRef)
             put("generation", generation)
             put("search_terms", PolishSearch.document(entry.title, presenters.joinToString(" "), day?.toString().orEmpty()))
             put("broadcast_terms", day?.let(PolishSearch::broadcastTerms).orEmpty())

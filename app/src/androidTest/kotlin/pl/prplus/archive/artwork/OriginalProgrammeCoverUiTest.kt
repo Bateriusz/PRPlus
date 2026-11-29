@@ -92,8 +92,10 @@ class OriginalProgrammeCoverUiTest {
             owner.install(LocalPlaybackFixture.Configuration(audio.source, database))
             try {
                 ActivityScenario.launch(MainActivity::class.java).use { screen ->
+                    scrollTo("shelf:programmes")
                     capture(screen, "artwork-home", wax("tile:${wiernik.id.sourceKey}"))
                     chooseAppearance(Appearance.LIGHT)
+                    scrollTo("shelf:programmes")
                     capture(screen, "artwork-light", wax("tile:${wiernik.id.sourceKey}"), light = true)
                     chooseAppearance(Appearance.DARK)
 
