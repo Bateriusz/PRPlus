@@ -1,0 +1,86 @@
+package pl.prplus.archive.ui
+
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.os.SystemClock
+import android.util.LruCache
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import okhttp3.Authenticator
+import okhttp3.CookieJar
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import pl.prplus.archive.catalog.PublicArtwork
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.util.concurrent.TimeUnit
+
+/** Shared, bounded in-memory image cache. No episode-specific downloads or bundled photos. */
+internal object ProgrammeArtworkLoader {
+    private const val MAX_BYTES = 4 * 1024 * 1024
+    private val pictures = object : LruCache<String, Bitmap>(16 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount
+    }
+    private val failures = LruCache<String, Long>(256)
+    private val serial = Mutex()
+    private val http = OkHttpClient.Builder()
+        .followRedirects(false).followSslRedirects(false)
+        .authenticator(Authenticator.NONE).proxyAuthenticator(Authenticator.NONE)
+        .cookieJar(CookieJar.NO_COOKIES).retryOnConnectionFailure(false)
+        .connectTimeout(4, TimeUnit.SECONDS).readTimeout(5, TimeUnit.SECONDS)
+        .callTimeout(8, TimeUnit.SECONDS).build()
+
+    suspend fun load(reference: String): Bitmap? {
+        val url = PublicArtwork.url(reference) ?: return null
+        return serial.withLock {
+            pictures.get(url)?.let { return@withLock it }
+            val now = SystemClock.elapsedRealtime()
+            if ((failures.get(url) ?: 0L) > now) return@withLock null
+            val bitmap = withContext(Dispatchers.IO) {
+                try { download(url) }
+                catch (cancelled: CancellationException) { throw cancelled }
+                catch (_: IOException) { null }
+                catch (_: IllegalArgumentException) { null }
+            }
+            if (bitmap != null) {
+                pictures.put(url, bitmap)
+                failures.remove(url)
+            } else failures.put(url, SystemClock.elapsedRealtime() + 60_000L)
+            bitmap
+        }
+    }
+
+    private fun download(url: String): Bitmap? {
+        val request = Request.Builder().url(url).header("Accept", "image/jpeg, image/png, image/webp").build()
+        return http.newCall(request).execute().use responseUse@ { response ->
+            if (response.code != 200) return@responseUse null
+            val body = response.body ?: return@responseUse null
+            val mime = body.contentType()?.toString()?.substringBefore(';')?.lowercase()
+            if (mime !in setOf("image/jpeg", "image/png", "image/webp", "application/octet-stream") ||
+                body.contentLength() > MAX_BYTES) return@responseUse null
+            val bytes = ByteArrayOutputStream()
+            body.byteStream().use { stream ->
+                val buffer = ByteArray(8192)
+                while (true) {
+                    val count = stream.read(buffer)
+                    if (count < 0) break
+                    if (bytes.size() + count > MAX_BYTES) return@responseUse null
+                    bytes.write(buffer, 0, count)
+                }
+            }
+            val encoded = bytes.toByteArray()
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(encoded, 0, encoded.size, bounds)
+            if (bounds.outWidth !in 1..8192 || bounds.outHeight !in 1..8192 ||
+                bounds.outWidth.toLong() * bounds.outHeight > 40_000_000L ||
+                bounds.outMimeType !in setOf("image/jpeg", "image/png", "image/webp")) return@responseUse null
+            var sample = 1
+            while (maxOf(bounds.outWidth, bounds.outHeight) / sample > 1024) sample *= 2
+            BitmapFactory.decodeByteArray(encoded, 0, encoded.size,
+                BitmapFactory.Options().apply { inSampleSize = sample })
+        }
+    }
+}

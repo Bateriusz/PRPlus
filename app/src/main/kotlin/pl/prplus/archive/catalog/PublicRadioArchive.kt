@@ -155,7 +155,7 @@ class PublicRadioArchive private constructor(
                 val programme = PublicProgrammeLink(ticket.category,ticket.path)
                 val listing = PublicCatalogueHtml.episodes(html,station,programme,ticket.page)
                 receipt = PublicPageReceipt(ticket,reported = listing.reportedTotal,articles = listing.episodes.map { it.id.sourceKey })
-                listOf(station.entry(),checkNotNull(programme.copy(title=listing.showName).entry(station))) + listing.episodes
+                listOf(station.entry(),checkNotNull(programme.copy(title=listing.showName, artworkRef=listing.artworkRef).entry(station))) + listing.episodes
             }
             ArchiveReply.Page(CONTRACT_VERSION,entries,null)
         } catch (failure: PublicCatalogueRejection) {
@@ -211,7 +211,7 @@ class PublicRadioArchive private constructor(
                     episodeObserved(entry.episode.key)
                     return@fetchSafely ArchiveReply.Page(
                         CONTRACT_VERSION,
-                        base + checkNotNull(link.programme.copy(title = entry.showName).entry(link.station)) + entry.episode,
+                        base + checkNotNull(link.programme.copy(title = entry.showName, artworkRef = entry.artworkRef).entry(link.station)) + entry.episode,
                         null,
                     )
                 }
@@ -221,7 +221,7 @@ class PublicRadioArchive private constructor(
                 val listing = PublicCatalogueHtml.episodes(transport.read(path, clock), link.station, link.programme, cursor.page)
                 confirmSameTotal(cursor.reportedTotal, listing.reportedTotal)
                 val entries = if (cursor.page == 1) {
-                    base + checkNotNull(link.programme.copy(title = listing.showName).entry(link.station)) + listing.episodes
+                    base + checkNotNull(link.programme.copy(title = listing.showName, artworkRef = listing.artworkRef ?: programme.artworkRef).entry(link.station)) + listing.episodes
                 } else listing.episodes
                 val next = if (cursor.page * EPISODES_PER_PAGE < listing.reportedTotal) {
                     DirectProgrammeCursor(cursor.page + 1, listing.reportedTotal).encode()
@@ -301,7 +301,7 @@ class PublicRadioArchive private constructor(
             // Programme metadata from each directory was previously committed. A known historical
             // link omitted by the directory is given a title only from its own published listing.
             entries = if (programme.title == null && cursor.page == 1) {
-                listOf(checkNotNull(programme.copy(title = listing.showName).entry(station))) + listing.episodes
+                listOf(checkNotNull(programme.copy(title = listing.showName, artworkRef = listing.artworkRef ?: programme.artworkRef).entry(station))) + listing.episodes
             } else listing.episodes,
             cursor = next,
         )
@@ -402,6 +402,7 @@ internal data class PublicProgrammeLink(
     val title: String? = null,
     val presenters: List<String> = emptyList(),
     val supplemental: Boolean = false,
+    val artworkRef: String? = null,
 ) {
     fun programmeId(station: PublicStationDirectory) = ArchiveId(
         PublicRadioArchive.NAMESPACE, "${station.id}:$category",
@@ -411,7 +412,7 @@ internal data class PublicProgrammeLink(
         Programme(programmeId(station), station.stationId(), it, presenters, provenance())
     }
 
-    fun provenance() = ArchiveProvenance(path)
+    fun provenance() = ArchiveProvenance(path, artworkRef)
 }
 
 internal data class PublicDirectoryPage(val programmes: List<PublicProgrammeLink>) {

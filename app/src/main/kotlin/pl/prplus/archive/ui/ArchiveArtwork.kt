@@ -1,6 +1,14 @@
 package pl.prplus.archive.ui
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import android.graphics.Bitmap
+import pl.prplus.archive.catalog.PublicArtwork
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -21,13 +29,23 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import pl.prplus.archive.catalog.ArchiveId
 
-/** Original, decorative PRPlus artwork. It has no I/O and needs no downloaded assets. */
+/** A programme's published image, with the original on-device cover as fallback. */
 @Composable
-internal fun ArchiveArtwork(title: String, modifier: Modifier = Modifier, programme: ArchiveId? = null) {
+internal fun ArchiveArtwork(title: String, modifier: Modifier = Modifier, programme: ArchiveId? = null, artworkRef: String? = null) {
+    val reference = artworkRef?.takeIf { programme != null && PublicArtwork.url(it) != null }
+    val bitmap = key(reference) {
+        val loaded by produceState<Bitmap?>(null, reference) {
+            value = reference?.let { ProgrammeArtworkLoader.load(it) }
+        }
+        loaded
+    }
     val design = remember(programme, title) { programmeCoverDesign(programme, title) }
     val identity = programme?.let { Modifier.testTag(programmeCoverTag(it)) } ?: Modifier
     Box(modifier.aspectRatio(1f).clip(RoundedCornerShape(14.dp))) {
-        Canvas(Modifier.matchParentSize().then(identity)) {
+        if (bitmap != null) {
+            Image(bitmap.asImageBitmap(), contentDescription = null,
+                modifier = Modifier.matchParentSize().then(identity), contentScale = ContentScale.Crop)
+        } else Canvas(Modifier.matchParentSize().then(identity)) {
             scale(size.width / 100f, size.height / 100f, pivot = Offset.Zero) {
                 when (design.motif) {
                     CoverMotif.VINYL_PICK -> vinylPick()

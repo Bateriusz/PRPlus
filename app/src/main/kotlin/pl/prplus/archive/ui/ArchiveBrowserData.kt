@@ -22,6 +22,7 @@ internal data class ArchiveRow(
     val programme: String? = null,
     val hasMp3: Boolean = false,
     val canCheckDetail: Boolean = false,
+    val artworkRef: String? = null,
 ) {
     val key get() = entry.key
     val artworkProgramme: ArchiveId? get() = when (val value = entry) {
@@ -137,7 +138,9 @@ internal class LocalArchiveBrowserData(
             val detailPath = it.provenance?.catalogueRef?.takeIf { ref -> it is Episode && ref.startsWith('/') }
             val link = detailPath?.let { path -> public.previewLink("https://www.polskieradio.pl$path") }
             val confirmedDetail = it is Episode && link?.episodePath != null && link.programme.programmeId(link.station) == it.programme
-            ArchiveRow(it, station, programme?.title, it is Episode && PublicRadioArchive.resolveMp3(it) != null, confirmedDetail)
+            val parentProgramme = programme ?: it as? Programme
+            val artwork = parentProgramme?.takeIf { p -> p.id.namespace == PublicRadioArchive.NAMESPACE }?.provenance?.artworkRef
+            ArchiveRow(it, station, programme?.title, it is Episode && PublicRadioArchive.resolveMp3(it) != null, confirmedDetail, artwork)
         }
     }
 

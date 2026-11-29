@@ -253,7 +253,7 @@ internal fun ArchiveBrowserScreen(
                             stringResource(R.string.library_favourites), "favourites", rails.getValue("favourites"),
                             state.shelves.favourites.map { personal ->
                                 ShelfTile(personal.id.sourceKey, personal.title, personal.title, personal.linked?.station,
-                                    personal.linked?.artworkProgramme ?: personal.id) {
+                                    personal.linked?.artworkProgramme ?: personal.id, personal.linked?.artworkRef) {
                                     val row = personal.linked
                                     if (row == null) model.selectTab(ArchiveTab.FAVOURITES) else model.open(row)
                                 }
@@ -365,7 +365,7 @@ internal fun ArchiveBrowserScreen(
                                     ArchiveScreenKind.HOME, ArchiveScreenKind.CATALOGUE -> Section(stringResource(R.string.archive_stations))
                                     else -> state.detail?.let {
                                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(13.dp)) {
-                                            ArchiveArtwork(it.entry.title, Modifier.widthIn(max = 90.dp).weight(.30f).testTag("archive-programme-art"), it.artworkProgramme)
+                                            ArchiveArtwork(it.entry.title, Modifier.widthIn(max = 90.dp).weight(.30f).testTag("archive-programme-art"), it.artworkProgramme, it.artworkRef)
                                             Column(Modifier.weight(.70f)) {
                                                 Section(it.entry.title)
                                                 it.station?.let { x -> Text(x, color = MaterialTheme.colorScheme.onSurfaceVariant) }
@@ -449,7 +449,7 @@ internal fun ArchiveBrowserScreen(
 }
 
 private fun ArchiveRow.tile(model: ArchiveBrowserModel, note: String? = null) = ShelfTile(
-    key.id.sourceKey, entry.title, programme ?: entry.title, note, artworkProgramme,
+    key.id.sourceKey, entry.title, programme ?: entry.title, note, artworkProgramme, artworkRef,
 ) { model.open(this) }
 
 @Composable
@@ -480,7 +480,7 @@ private fun PersonalCard(row: PersonalRow, model: ArchiveBrowserModel) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 ArchiveArtwork(
                     row.linked?.programme ?: row.title, Modifier.widthIn(max = 58.dp).weight(.27f),
-                    row.linked?.artworkProgramme ?: row.id.takeIf { row.history == null },
+                    row.linked?.artworkProgramme ?: row.id.takeIf { row.history == null }, row.linked?.artworkRef,
                 )
                 Text(row.linked?.entry?.title ?: row.title, Modifier.weight(.73f), style = MaterialTheme.typography.titleMedium)
             }
@@ -651,7 +651,7 @@ private fun CatalogueRow(row: ArchiveRow, model: ArchiveBrowserModel) {
             .clickable(role = Role.Button) { model.open(row) }.testTag("row:${row.key.id.sourceKey}"),
     ) {
         Row(Modifier.padding(13.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            ArchiveArtwork(row.programme ?: row.entry.title, Modifier.widthIn(max = 64.dp).weight(.25f), row.artworkProgramme)
+            ArchiveArtwork(row.programme ?: row.entry.title, Modifier.widthIn(max = 64.dp).weight(.25f), row.artworkProgramme, row.artworkRef)
             Column(Modifier.weight(.75f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(stringResource(row.key.kind.label()), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
                 Text(row.entry.title, style = MaterialTheme.typography.titleMedium)
@@ -676,7 +676,7 @@ private fun EpisodeDetail(
     openPlayer: () -> Unit,
 ) {
     val episode = row.entry as? Episode ?: return
-    ArchiveArtwork(row.programme ?: episode.title, Modifier.widthIn(max = 186.dp).fillMaxWidth(.55f).testTag("archive-episode-art"), episode.programme)
+    ArchiveArtwork(row.programme ?: episode.title, Modifier.widthIn(max = 186.dp).fillMaxWidth(.55f).testTag("archive-episode-art"), episode.programme, row.artworkRef)
     Section(episode.title)
     history?.let { HistoryMark(it) }
     row.station?.let { Text(it) }

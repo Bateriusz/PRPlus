@@ -39,11 +39,15 @@ internal object PublicCatalogueHtml {
             val match = PROGRAMME_LINK.matchEntire(href) ?: return@mapNotNull null
             if (match.groupValues[1] == station.id) match.groupValues[3].toInt() to href else null
         }.distinct().groupBy({ it.first }, { it.second })
+        val images = PublicArtwork.images(html)
+        val titles = data.mapNotNull { (it as? JsonObject)?.text("name") }.groupingBy { it }.eachCount()
         val programmes = data.map {
             val row = it as JsonObject
             val category = row.number("categoryId")?.takeIf { n -> n > 0 } ?: malformedPublicCatalogue()
             val path = links[category]?.firstOrNull() ?: malformedPublicCatalogue()
-            PublicProgrammeLink(category, path, row.requiredText("name"), presenters(row))
+            val title = row.requiredText("name")
+            val art = programmeArtwork(row) ?: PublicArtwork.unique(images[title].orEmpty().takeIf { titles[title] == 1 }.orEmpty())
+            PublicProgrammeLink(category, path, title, presenters(row), artworkRef = art)
         }.associateUniquelyByCategory()
         if (links.keys != programmes.keys) malformedPublicCatalogue()
         val supplemental = station.historicalLinks.map { link ->
@@ -103,7 +107,10 @@ internal object PublicCatalogueHtml {
                 else entry.copy(provenance = ArchiveProvenance(detail))
             }
         }
-        return PublicEpisodePage(listing.requiredText("showName", scoped = true), total, decorated)
+        val title = listing.requiredText("showName", scoped = true)
+        val artwork = PublicArtwork.unique(PublicArtwork.images(html)[title].orEmpty())
+            ?: programmeArtwork(listing)
+        return PublicEpisodePage(title, total, decorated, artwork)
     }
 
     fun episodeDetail(html: String, link: PublicCatalogueLink): PublicEpisodeDetail {
@@ -113,10 +120,13 @@ internal object PublicCatalogueHtml {
                 it.containsKey("showTitle") && it.containsKey("articleId")
         }
         val requestedMediaId = path.substringAfterLast(',')
+        val images = PublicArtwork.images(html)
         return records.map {
+            val title = it.requiredText("showTitle", scoped = true)
             PublicEpisodeDetail(
-                it.requiredText("showTitle", scoped = true),
+                title,
                 episode(it, link.station, link.programme, requestedMediaId),
+                PublicArtwork.unique(images[title].orEmpty()),
             )
         }.distinct().singleOrNull() ?: malformedPublicCatalogue()
     }
@@ -243,6 +253,20 @@ internal object PublicCatalogueHtml {
     private fun List<PublicProgrammeLink>.associateUniquelyByCategory(): Map<Int, PublicProgrammeLink> =
         associateBy(PublicProgrammeLink::category).also { if (it.size != size) malformedPublicCatalogue() }
 
+    // Only the already identity-bound programme record is inspected; never
+    // borrow a random host portrait, episode image or site-wide logo.
+    private fun programmeArtwork(row: JsonObject): String? {
+        val fields = listOf("showImage", "showImageUrl", "image", "imageUrl", "cover", "coverUrl",
+            "coverImage", "thumbnail", "photo", "picture")
+        return PublicArtwork.unique(fields.flatMap { field ->
+            when (val value = row[field]) {
+                is JsonPrimitive -> listOf(PublicArtwork.reference(value.takeIf { it.isString }?.content))
+                is JsonObject -> listOf("url", "src", "imageUrl").map { PublicArtwork.reference(value.text(it)) }
+                else -> emptyList()
+            }
+        })
+    }
+
     private fun JsonObject.text(key: String): String? =
         (get(key) as? JsonPrimitive)?.takeIf { it.isString }?.content
 
@@ -274,7 +298,7 @@ internal object PublicCatalogueHtml {
     }
 }
 
-internal data class PublicEpisodePage(val showName: String, val reportedTotal: Int, val episodes: List<Episode>)
+internal data class PublicEpisodePage(val showName: String, val reportedTotal: Int, val episodes: List<Episode>, val artworkRef: String? = null)
 
 
-internal data class PublicEpisodeDetail(val showName: String, val episode: Episode)
+internal data class PublicEpisodeDetail(val showName: String, val episode: Episode, val artworkRef: String? = null)

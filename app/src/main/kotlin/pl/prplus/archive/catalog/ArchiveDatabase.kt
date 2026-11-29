@@ -658,7 +658,11 @@ internal class ArchiveDatabase(context: Context, name: String?) :
             put("media_reference", (episode?.media as? ArchiveMedia.Reference)?.locator)
             put("unavailable_reason", (episode?.media as? ArchiveMedia.Unavailable)?.reason?.name)
             put("catalogue_ref", entry.provenance?.catalogueRef)
-            put("artwork_ref", entry.provenance?.artworkRef)
+            // A programme's confirmed image is shared by all episodes. Later
+            // listing pages or a directory without image metadata must not erase it.
+            if (entry !is Programme || entry.id.namespace != PublicRadioArchive.NAMESPACE || entry.provenance?.artworkRef != null) {
+                put("artwork_ref", entry.provenance?.artworkRef)
+            }
             put("generation", generation)
             put("search_terms", PolishSearch.document(entry.title, presenters.joinToString(" "), day?.toString().orEmpty()))
             put("broadcast_terms", day?.let(PolishSearch::broadcastTerms).orEmpty())
