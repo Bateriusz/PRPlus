@@ -81,7 +81,7 @@ sealed interface ArchiveMedia {
     data class Reference(val locator: String) : ArchiveMedia
 }
 
-enum class Unavailability { NOT_PUBLISHED, WITHDRAWN, NOT_AUTHORIZED, UNSUPPORTED_LOCATOR }
+enum class Unavailability { NOT_PUBLISHED, WITHDRAWN, NOT_AUTHORIZED, UNSUPPORTED_LOCATOR, AMBIGUOUS_RECORDINGS }
 
 data class Episode(
     override val id: ArchiveId,
@@ -130,4 +130,5 @@ data class PublicInventory(
     val directories: Int, val programmes: Int, val touched: Int, val completed: Int,
     val gaps: Int, val references: Int, val pending: Int, val unsupported: Int,
     val missing: Int, val reportedArticles: Int?, val expectedPages: Int, val observedPages: Int,
+    val legacyPages: Int = 0,
 )

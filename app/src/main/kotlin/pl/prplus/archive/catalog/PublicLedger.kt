@@ -65,7 +65,7 @@ internal object PublicLedger {
                         next !in 2..((total+EPISODES_PER_PAGE-1)/EPISODES_PER_PAGE) || old.getLong(1) != (next-1).toLong()) return@use
                     val now = Instant.ofEpochMilli(old.getLong(2))
                     commit(db,PublicPageReceipt(PublicTicket(link.station,category,path,1),reported=total),now)
-                    db.execSQL("UPDATE public_page SET outcome='OK',observed_at=? WHERE station=? AND category=? AND page<?",
+                    db.execSQL("UPDATE public_page SET outcome='LEGACY',observed_at=? WHERE station=? AND category=? AND page<?",
                         arrayOf<Any>(now.toEpochMilli(),station,category,next))
                 }
             }
@@ -77,17 +77,25 @@ internal object PublicLedger {
         db.execSQL("INSERT OR IGNORE INTO public_page(station,category,page) VALUES(?,?,1)", arrayOf<Any>(station,category))
     }
 
+    private fun changedRoute(db: SQLiteDatabase, key: Array<String>) {
+        // An alias for the same category can describe an entirely different order, even
+        // with the same count and no article overlap. Reobserve *every* offset.
+        db.execSQL("UPDATE public_page SET outcome=NULL WHERE station=? AND category=?",key)
+        db.execSQL("DELETE FROM public_seen WHERE station=? AND category=?",key)
+        db.execSQL("DELETE FROM public_repair WHERE station=? AND category=?",key)
+    }
+
     /** Recheck only failures on retry, or revisit successful observations on a fresh explicit pass. */
     private fun reset(db: SQLiteDatabase, where: String, args: Array<String>) {
         db.execSQL("DELETE FROM public_repair WHERE $where",args)
-        val hasGaps = db.rawQuery("SELECT 1 FROM public_page WHERE $where AND outcome!='OK' LIMIT 1", args).use { it.moveToFirst() }
+        val hasGaps = db.rawQuery("SELECT 1 FROM public_page WHERE $where AND outcome NOT IN ('LEGACY','OK') LIMIT 1", args).use { it.moveToFirst() }
         if (hasGaps) {
             // A now-missing tail can be a decreased publisher total, not a permanent
             // bad page. Revalidate the affected lane's first page once per explicit retry.
             db.execSQL("""UPDATE public_page SET outcome=NULL WHERE $where AND page=1 AND
                 EXISTS (SELECT 1 FROM public_page gap WHERE gap.station=public_page.station
-                    AND gap.category=public_page.category AND gap.outcome!='OK' AND gap.page>1)""",args)
-            db.execSQL("UPDATE public_page SET outcome=NULL WHERE $where AND outcome!='OK'",args)
+                    AND gap.category=public_page.category AND gap.outcome NOT IN ('LEGACY','OK') AND gap.page>1)""",args)
+            db.execSQL("UPDATE public_page SET outcome=NULL WHERE $where AND outcome NOT IN ('LEGACY','OK')",args)
         } else db.execSQL("UPDATE public_page SET outcome=NULL WHERE $where",args)
     }
 
@@ -105,13 +113,16 @@ internal object PublicLedger {
             }
         }
         if (restart) reset(db, where.replace("p.",""), args)
-        return db.rawQuery("""SELECT p.station,p.category,l.path,p.page FROM public_page p
-            JOIN public_lane l USING(station,category) WHERE $where AND p.outcome IS NULL
+        fun next(predicate: String): PublicTicket? = db.rawQuery("""SELECT p.station,p.category,l.path,p.page FROM public_page p
+            JOIN public_lane l USING(station,category) WHERE $where AND $predicate
             ORDER BY (p.category!=0),p.page,p.station,p.category LIMIT 1""", args).use {
             if (!it.moveToFirst()) null else PublicTicket(
                 directories.single { station -> station.id == it.getString(0) }, it.getInt(1), it.getString(2), it.getInt(3),
             )
         }
+        // v4 knew the next page, not which articles belonged to earlier offsets. Resume
+        // new tail work first, then verify its legacy prefix before claiming completion.
+        return next("p.outcome IS NULL") ?: next("p.outcome='LEGACY'")
     }
 
     fun commit(db: SQLiteDatabase, receipt: PublicPageReceipt, now: Instant) {
@@ -125,6 +136,7 @@ internal object PublicLedger {
         admit(db, t.station.id,t.category,t.path)
         if (accepted != null && accepted != t.path) {
             db.execSQL("UPDATE public_lane SET path=? WHERE station=? AND category=?", arrayOf(t.path,*key))
+            changedRoute(db,key)
         }
         if (receipt.gap == null) {
             for (programme in receipt.programmes) {
@@ -136,7 +148,7 @@ internal object PublicLedger {
                     it.bindString(1,programme.path); it.bindString(2,child[0]); it.bindString(3,child[1]); it.bindString(4,programme.path)
                     it.executeUpdateDelete() > 0
                 }
-                if (changed) db.execSQL("UPDATE public_page SET outcome=NULL WHERE station=? AND category=? AND page=1",child)
+                if (changed) changedRoute(db,child)
             }
             receipt.reported?.let { total ->
                 val last = maxOf(1, (total + EPISODES_PER_PAGE - 1) / EPISODES_PER_PAGE)
@@ -187,24 +199,25 @@ internal object PublicLedger {
             COUNT(CASE WHEN category!=0 THEN 1 END),COUNT(CASE WHEN category!=0 AND ok>0 THEN 1 END),
             COUNT(CASE WHEN category!=0 AND ok=n THEN 1 END),
             COALESCE(SUM(gaps),0),COALESCE(SUM(n-ok-gaps),0),SUM(reported),COALESCE(SUM(n),0),COALESCE(SUM(ok),0),
-            MAX(last_at),MIN(reason)
+            MAX(last_at),MIN(reason),COALESCE(SUM(legacy),0)
             FROM (SELECT p.category,l.reported,COUNT(*) AS n,COUNT(CASE WHEN outcome='OK' THEN 1 END) AS ok,
-            COUNT(CASE WHEN outcome!='OK' THEN 1 END) AS gaps,
-            MIN(CASE WHEN outcome!='OK' THEN outcome END) AS reason,MAX(CASE WHEN outcome='OK' THEN observed_at END) AS last_at
+            COUNT(CASE WHEN outcome NOT IN ('LEGACY','OK') THEN 1 END) AS gaps,
+            COUNT(CASE WHEN outcome='LEGACY' THEN 1 END) AS legacy,
+            MIN(CASE WHEN outcome NOT IN ('LEGACY','OK') THEN outcome END) AS reason,MAX(CASE WHEN outcome='OK' THEN observed_at END) AS last_at
             FROM public_page p JOIN public_lane l USING(station,category) WHERE $where GROUP BY p.station,p.category)""",args).use {
             it.moveToFirst()
             val mediaArgs = if (selected == null) arrayOf(base.namespace.value)
                 else arrayOf(base.namespace.value,selected.programme.programmeId(selected.station).sourceKey)
             val parent = if (selected == null) "" else " AND parent_id=?"
             val media = db.rawQuery("""SELECT COUNT(media_reference),
-                COUNT(CASE WHEN unavailable_reason='UNSUPPORTED_LOCATOR' THEN 1 END),
-                COUNT(CASE WHEN media_reference IS NULL AND (unavailable_reason IS NULL OR unavailable_reason!='UNSUPPORTED_LOCATOR') THEN 1 END)
+                COUNT(CASE WHEN unavailable_reason IN ('UNSUPPORTED_LOCATOR','AMBIGUOUS_RECORDINGS') THEN 1 END),
+                COUNT(CASE WHEN media_reference IS NULL AND (unavailable_reason IS NULL OR unavailable_reason NOT IN ('UNSUPPORTED_LOCATOR','AMBIGUOUS_RECORDINGS')) THEN 1 END)
                 FROM archive_entry WHERE source=? AND kind='EPISODE'$parent""",mediaArgs).use { c ->
                 c.moveToFirst(); Triple(c.getInt(0),c.getInt(1),c.getInt(2))
             }
             Triple(PublicInventory(it.getInt(0),it.getInt(1),it.getInt(2),it.getInt(3),it.getInt(4),
                 media.first,it.getInt(5),media.second,media.third, if (it.isNull(6)) null else it.getInt(6),
-                it.getInt(7),it.getInt(8)), if (it.isNull(9)) null else Instant.ofEpochMilli(it.getLong(9)),
+                it.getInt(7),it.getInt(8),it.getInt(11)), if (it.isNull(9)) null else Instant.ofEpochMilli(it.getLong(9)),
                 if (it.isNull(10)) null else SourceFailure.valueOf(it.getString(10)))
         }
         val s = inventory.first
@@ -213,7 +226,7 @@ internal object PublicLedger {
         return base.copy(
             coverage = if (base.counts.isEmpty && s.observedPages == 0) IndexCoverage.UNINDEXED else IndexCoverage.PARTIAL,
             checkpoint = if (s.pending > 0 || unconfirmed) "pending" else null,
-            committedPages = s.observedPages.toLong(), failure = inventory.third.takeIf { s.pending == 0 && !unconfirmed },
+            committedPages = s.observedPages.toLong() + s.legacyPages, failure = inventory.third.takeIf { s.pending == 0 && !unconfirmed },
             skippedListings = s.gaps.toLong(), lastObservedAt = inventory.second ?: base.lastObservedAt,
             inventory = s, lastCompleteAt = null, lastCompleteRevision = null, retryNotBefore = null,
         )

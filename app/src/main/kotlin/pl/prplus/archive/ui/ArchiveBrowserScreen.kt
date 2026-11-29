@@ -641,7 +641,7 @@ private fun EmptyList(state: ArchiveBrowserState) {
 @StringRes
 private fun ArchiveRow.mediaLabel(): Int = when {
     hasMp3 -> R.string.archive_mp3
-    ((entry as? Episode)?.media as? ArchiveMedia.Unavailable)?.reason == Unavailability.UNSUPPORTED_LOCATOR ->
+    ((entry as? Episode)?.media as? ArchiveMedia.Unavailable)?.reason in setOf(Unavailability.UNSUPPORTED_LOCATOR, Unavailability.AMBIGUOUS_RECORDINGS) ->
         R.string.archive_unsupported_locator
     else -> R.string.archive_no_mp3
 }

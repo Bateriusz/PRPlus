@@ -220,6 +220,10 @@ class ArchiveBrowserUiTest {
             ui.waitUntil(8_000) { session.state.value.work==null && !session.state.value.loading }
             assertEquals(null,session.state.value.checkedEpisode)
             assertTrue(!session.state.value.importError)
+            never.complete(null) // Explicit retry returned a real failure, unlike cancellation.
+            ui.runOnIdle { session.checkEpisode() }
+            ui.waitUntil(8_000) { session.state.value.work==null && session.state.value.checkedEpisode==target.key }
+            assertTrue(session.state.value.importError)
         } finally { ui.runOnIdle { session.viewModelScope.cancel() } }
     }
 

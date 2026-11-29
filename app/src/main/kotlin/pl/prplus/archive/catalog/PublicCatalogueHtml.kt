@@ -149,6 +149,7 @@ internal object PublicCatalogueHtml {
             declarations == null || declarations == JsonNull || sounds?.isEmpty() == true -> ArchiveMedia.Unknown
             // No proven standard for mapping several recordings to this article's single
             // history/resume key. Never silently choose the first or persist an unsafe URL.
+            candidates.isNotEmpty() -> ArchiveMedia.Unavailable(Unavailability.AMBIGUOUS_RECORDINGS)
             else -> ArchiveMedia.Unavailable(Unavailability.UNSUPPORTED_LOCATOR)
         }
         return Episode(

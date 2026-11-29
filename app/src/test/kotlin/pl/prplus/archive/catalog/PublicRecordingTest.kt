@@ -40,8 +40,8 @@ class PublicRecordingTest {
             "One" to """["${media(b)}","${media(b)}"]""",
         )
         assertEquals(listOf(ArchiveMedia.Unknown, ArchiveMedia.Unknown), tracks.take(2).map { it.media })
-        tracks.subList(2, 6).forEach { e ->
-            assertEquals(ArchiveMedia.Unavailable(Unavailability.UNSUPPORTED_LOCATOR), e.media)
+        tracks.subList(2, 6).forEachIndexed { i, e ->
+            assertEquals(ArchiveMedia.Unavailable(if(i<2) Unavailability.UNSUPPORTED_LOCATOR else Unavailability.AMBIGUOUS_RECORDINGS), e.media)
             assertNull(PublicRadioArchive.resolveMp3(e))
         }
         assertEquals("dwojka:812:7", tracks.last().id.sourceKey)

@@ -17,7 +17,7 @@ def coverage(conn):
     def programme(station, category):
         return rows.setdefault((station, category), {
             "station": station, "category": category, "reported_articles": None,
-            "expected_pages": None, "observed_pages": [], "pending_pages": [], "gaps": [],
+            "expected_pages": None, "observed_pages": [], "pending_pages": [], "legacy_pages_requiring_verification": [], "gaps": [],
             "indexed_unique_articles": 0, "declared_https_static_prsa_mp3": 0,
             "missing_declaration": 0, "unsupported_declaration": 0,
             "other_unavailable": 0, "verified_playback": None,
@@ -33,6 +33,9 @@ def coverage(conn):
         row = programme(ticket["station"], ticket["category"])
         if ticket["outcome"] == "OK":
             row["observed_pages"].append(ticket["page"])
+        elif ticket["outcome"] == "LEGACY":
+            row["legacy_pages_requiring_verification"].append(ticket["page"])
+            row["pending_pages"].append(ticket["page"])
         elif ticket["outcome"] is None:
             row["pending_pages"].append(ticket["page"])
         else:
@@ -40,7 +43,7 @@ def coverage(conn):
     # Include preserved v4 programme/episode rows even if they have not been scheduled yet.
     for item in conn.execute("""SELECT p.source_id, COUNT(e.row_id) AS articles, COUNT(e.media_reference) AS refs,
           COUNT(CASE WHEN e.row_id IS NOT NULL AND e.media_reference IS NULL AND e.unavailable_reason IS NULL THEN 1 END) AS missing,
-          COUNT(CASE WHEN e.unavailable_reason='UNSUPPORTED_LOCATOR' THEN 1 END) AS unsupported
+          COUNT(CASE WHEN e.unavailable_reason IN ('UNSUPPORTED_LOCATOR','AMBIGUOUS_RECORDINGS') THEN 1 END) AS unsupported
           FROM archive_entry p LEFT JOIN archive_entry e ON e.source=p.source AND e.kind='EPISODE'
           AND e.parent_kind='PROGRAMME' AND e.parent_id=p.source_id
           WHERE p.source=? AND p.kind='PROGRAMME' GROUP BY p.source_id""", (SOURCE,)):

@@ -113,13 +113,23 @@ class PublicLedgerTest {
         val source = PublicRadioArchive.withTransport(PublicCatalogueTransport { p,_ ->
             calls += p
             if (renamed && p==old) throw PublicCatalogueRejection(SourceFailure.INVALID_METADATA,localListingFailure=true)
-            if (renamed && p=="/dwojka/audycje") catalogue(p).replace(old,fresh) else catalogue(p)
+            when {
+                renamed && p=="/dwojka/audycje" -> catalogue(p).replace(old,fresh)
+                p.startsWith(fresh) -> {
+                    val page=p.substringAfter("?page=","1").toInt()
+                    val rows=((page-1)*10+201..minOf(page*10+200,222)).joinToString(",") {
+                        """{"articleId":$it,"title":"changed $it"}"""
+                    }
+                    document(p,"""{"antenna":"dwojka","categoryId":755,"total":22,"showName":"New","showEpisodes":[$rows]}""")
+                }
+                else -> catalogue(p)
+            }
         },sites,clock)
         try {
             val previous=source.previewLink("https://www.polskieradio.pl"+old)!!
             val updated=source.previewLink("https://www.polskieradio.pl"+fresh)!!
             ArchiveRepository(context,name,clock).use { repo ->
-                source.refreshProgramme(repo,previous,false)
+                assertNull(source.importLink(repo,"https://www.polskieradio.pl"+old,4).checkpoint)
                 renamed=true
                 source.refresh(repo,4)
                 assertEquals(fresh,repo.publicProgrammePath(previous.programme.programmeId(previous.station)))
@@ -129,6 +139,11 @@ class PublicLedgerTest {
                 assertEquals(listOf(old),calls.drop(before))
                 assertNull(source.refreshProgramme(repo,updated,false).status.failure)
                 assertEquals(fresh,calls.last())
+                assertNotNull(source.programmeStatus(repo,updated).checkpoint)
+                source.importLink(repo,"https://www.polskieradio.pl"+fresh,4)
+                assertTrue(calls.contains(fresh+"?page=3"))
+                assertNotNull(repo.entry(EntryKey(EntryKind.EPISODE,ArchiveId(source.namespace,"dwojka:755:222"))))
+                assertEquals(44L,repo.programmeEpisodeCount(updated.programme.programmeId(updated.station)))
             }
         } finally { context.deleteDatabase(name) }
         Unit
@@ -225,11 +240,12 @@ class PublicLedgerTest {
         val uuid="00000000-0000-4000-8000-000000000001"
         val detail="$programme/odcinek/test,$uuid"
         var article=999
+        var listingSounds="[]"
         val calls=mutableListOf<String>()
         val source=PublicRadioArchive.withTransport(PublicCatalogueTransport { p,_ ->
             calls+=p
             if (p==detail) document(p,"""{"antenna":"dwojka","categoryId":755,"showTitle":"Programme","articleId":$article,"title":"Title","sounds":["http://static.prsa.pl/$uuid.mp3"]}""")
-            else document(p,"""{"antenna":"dwojka","categoryId":755,"total":1,"showName":"Programme","showEpisodes":[{"articleId":1,"title":"Title","sounds":[]}]}""",
+            else document(p,"""{"antenna":"dwojka","categoryId":755,"total":1,"showName":"Programme","showEpisodes":[{"articleId":1,"title":"Title","sounds":$listingSounds}]}""",
                 """<a href="$detail"><h4>Title</h4></a>""")
         },sites,clock)
         try {
@@ -248,6 +264,14 @@ class PublicLedgerTest {
                 source.refreshProgramme(repo,link,true)
                 assertNotNull(PublicRadioArchive.resolveMp3(repo.entry(key) as Episode))
                 assertEquals(listOf(programme,detail,detail,programme),calls)
+                // The same card still exists, but two distinct permitted current recordings
+                // have no verified selection semantics. The old detail must no longer Play.
+                listingSounds="""["https://static.prsa.pl/$uuid.mp3","https://static.prsa.pl/00000000-0000-4000-8000-000000000002.mp3"]"""
+                source.refreshProgramme(repo,link,true)
+                val ambiguous=repo.entry(key) as Episode
+                assertEquals(ArchiveMedia.Unavailable(Unavailability.AMBIGUOUS_RECORDINGS),ambiguous.media)
+                assertNull(PublicRadioArchive.resolveMp3(ambiguous))
+                assertEquals(1,source.programmeStatus(repo,link).inventory!!.unsupported)
             }
         } finally { context.deleteDatabase(name) }
         Unit
@@ -285,7 +309,15 @@ class PublicLedgerTest {
                 it.execSQL("DROP TABLE public_page"); it.execSQL("DROP TABLE public_lane"); it.version=4
             }
             val calls = mutableListOf<String>()
-            val upgraded = PublicRadioArchive.withTransport(PublicCatalogueTransport { p,_ -> calls+=p; catalogue(p) },sites,clock)
+            val upgraded = PublicRadioArchive.withTransport(PublicCatalogueTransport { p,_ ->
+                calls+=p
+                // The publisher already inserted a newest item and dropped an oldest item
+                // without changing this programme's total while the v4 APK was stopped.
+                val page=p.substringAfter("?page=","1").toInt()
+                val ids=((page-1)*10 until minOf(page*10,312)).map { if(it==0) 900 else it }
+                val rows=ids.joinToString(",") { """{"articleId":$it,"title":"entry $it"}""" }
+                document(p,"""{"antenna":"trojka","categoryId":9101,"total":312,"showName":"Programme","showEpisodes":[$rows]}""")
+            },sites,clock)
             ArchiveRepository(context,name,clock).use { repo ->
                 val restored = upgraded.programmeStatus(repo,link)
                 assertEquals(3L,restored.committedPages)
@@ -293,6 +325,11 @@ class PublicLedgerTest {
                 assertTrue(calls.isEmpty())
                 upgraded.refreshProgramme(repo,link,false)
                 assertEquals(listOf(link.programme.path+"?page=4"),calls)
+                val finished=upgraded.importLink(repo,"https://www.polskieradio.pl"+link.programme.path,40)
+                assertEquals(1,finished.inventory!!.completed)
+                assertEquals(0,finished.inventory!!.legacyPages)
+                assertTrue(calls.contains(link.programme.path))
+                assertNotNull(repo.entry(EntryKey(EntryKind.EPISODE,ArchiveId(upgraded.namespace,"trojka:9101:900"))))
             }
         } finally { context.deleteDatabase(name) }
         Unit

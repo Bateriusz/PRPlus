@@ -355,10 +355,16 @@ internal class ArchiveBrowserModel(
         beginWork(ArchiveWork.IMPORT) {
             _state.update { it.copy(activeImportRoute = ArchiveRoute.from(episode.key), checkedEpisode = null,
                 importStatus = null) }
-            val receipt = data.refreshEpisode(episode)
+            val receipt = try {
+                data.refreshEpisode(episode)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null
+            }
             _state.update { it.copy(
                 importStatus = receipt?.status, importError = receipt == null || receipt.target != episode.key || receipt.status.failure != null,
-                checkedEpisode = episode.key.takeIf { receipt?.target == it && receipt?.status?.failure == null },
+                checkedEpisode = episode.key,
             ) }
             reload()
         }
