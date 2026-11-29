@@ -32,6 +32,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import pl.prplus.archive.MainActivity
+import pl.prplus.archive.UiDisplayGeometry
 import pl.prplus.archive.catalog.ArchiveId
 import pl.prplus.archive.catalog.ArchiveMedia
 import pl.prplus.archive.catalog.ArchiveReply
@@ -55,6 +56,7 @@ import pl.prplus.archive.playback.eventually
 import pl.prplus.archive.playback.libraryNameForTest
 import pl.prplus.archive.playback.onMain
 import pl.prplus.archive.playback.withPlaybackFixtureController
+import pl.prplus.archive.saveUiScreenshot
 import pl.prplus.archive.saveUiScreenshotIf
 import pl.prplus.archive.ui.programmeCoverTag
 import pl.prplus.archive.ui.theme.Appearance
@@ -90,13 +92,13 @@ class OriginalProgrammeCoverUiTest {
             owner.install(LocalPlaybackFixture.Configuration(audio.source, database))
             try {
                 ActivityScenario.launch(MainActivity::class.java).use { screen ->
-                    capture("artwork-home", wax("archive-featured"))
+                    capture(screen, "artwork-home", wax("archive-featured"))
                     chooseAppearance(Appearance.LIGHT)
-                    capture("artwork-light", wax("archive-featured"), light = true)
+                    capture(screen, "artwork-light", wax("archive-featured"), light = true)
                     chooseAppearance(Appearance.DARK)
 
                     click("archive-tab-catalogue")
-                    capture("artwork-catalogue", wax("tile:${wiernik.id.sourceKey}"), dub("tile:${dread.id.sourceKey}"))
+                    capture(screen, "artwork-catalogue", wax("tile:${wiernik.id.sourceKey}"), dub("tile:${dread.id.sourceKey}"))
                     click("tile:${wiernik.id.sourceKey}")
                     assertCover(wax("archive-programme-art"))
                     scrollTo("row:${first.id.sourceKey}")
@@ -124,9 +126,9 @@ class OriginalProgrammeCoverUiTest {
                     withPlaybackFixtureController(context) { player ->
                         click("featured-play")
                         eventually { onMain { player.currentMediaItem?.mediaId == first.id.sourceKey && player.isPlaying && player.currentPosition > 400L } }
-                        capture("artwork-full", wax("archive-full-art"))
+                        capture(screen, "artwork-full", wax("archive-full-art"))
                         back()
-                        capture("artwork-mini", wax("archive-mini-art"))
+                        capture(screen, "artwork-mini", wax("archive-mini-art"))
 
                         onMain { player.pause() }
                         eventually { onMain { !player.isPlaying } }
@@ -141,9 +143,9 @@ class OriginalProgrammeCoverUiTest {
                         switch(player, nextWiernik)
                         assertCover(wax("archive-full-art"))
                         switch(player, dubEpisode) // same audio locator and a different stable programme
-                        capture("artwork-dread-full", dub("archive-full-art"))
+                        capture(screen, "artwork-dread-full", dub("archive-full-art"))
                         switch(player, otherEpisode)
-                        capture("artwork-fallback", fallback("archive-full-art"))
+                        capture(screen, "artwork-fallback", fallback("archive-full-art"))
                         onMain { player.stop() }
                         eventually { onMain { player.currentMediaItem == null } }
                     }
@@ -197,7 +199,7 @@ class OriginalProgrammeCoverUiTest {
         ui.onNode(matcher, useUnmergedTree = true).assertIsDisplayed()
     }
 
-    private fun capture(name: String, vararg expected: ExpectedCover, light: Boolean = false) {
+    private fun capture(screen: ActivityScenario<MainActivity>, name: String, vararg expected: ExpectedCover, light: Boolean = false) {
         expected.forEach(::assertCover)
         val deadline = SystemClock.elapsedRealtime() + 8_000L
         var attempts = 0
@@ -205,20 +207,25 @@ class OriginalProgrammeCoverUiTest {
         do {
             val bounds = expected.mapNotNull { cover ->
                 val node = ui.onAllNodes(cover.match(), useUnmergedTree = true).fetchSemanticsNodes().singleOrNull()
-                node?.let { cover to it.boundsInRoot.translate(it.positionOnScreen - it.positionInRoot) }
+                var measured: Pair<Rect, String>? = null
+                if (node != null) screen.onActivity { current ->
+                    measured = UiDisplayGeometry.read(current,node)?.let { it.onScreen(node.boundsInRoot) to it.diagnostics }
+                }
+                measured?.let { (area, diagnostics) -> Triple(cover,area,diagnostics) }
             }
             if (bounds.size == expected.size) {
                 attempts++
                 if (saveUiScreenshotIf(name) { frame ->
                     val checks = bounds.map { (cover, area) ->
                         val pigments = Signature.entries.associateWith { counts(area, frame, it) }
-                        Triple(cover, area, pigments)
+                        cover to pigments
                     }
+                    val locationDetails = bounds.map { (cover, area, diagnostics) -> "${cover.parent}: $area; $diagnostics" }
                     val y = bounds.first().second.center.y.toInt().coerceIn(0, frame.height - 1)
                     val gutter = frame[(frame.width * .018f).toInt(), y]
                     val lightBackdrop = Color.red(gutter) >= 215 && Color.green(gutter) >= 215 && Color.blue(gutter) >= 215
-                    report = "frame=${frame.width}x${frame.height}; gutter=${gutter.toUInt().toString(16)}; $checks"
-                    (!light || lightBackdrop) && checks.all { (cover, _, pigments) ->
+                    report = "frame=${frame.width}x${frame.height}; gutter=${gutter.toUInt().toString(16)}; $checks; $locationDetails"
+                    (!light || lightBackdrop) && checks.all { (cover, pigments) ->
                         // The same raw region must identify only the expected
                         // composition, not either of the other test covers.
                         pigments.filter { (signature, samples) -> signature.matches(samples) }.keys == setOf(cover.signature)
@@ -227,6 +234,7 @@ class OriginalProgrammeCoverUiTest {
             }
             SystemClock.sleep(75)
         } while (SystemClock.elapsedRealtime() < deadline)
+        runCatching { saveUiScreenshot("artwork-display-diagnostic") }
         throw AssertionError("$name did not draw the expected cover pixels in $attempts raw frames: $report")
     }
 

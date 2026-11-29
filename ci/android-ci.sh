@@ -41,6 +41,18 @@ finish() {
                 else
                     rm -f -- "$root/search-menu-diagnostic.png.part"
                 fi
+                # Fixed-name synthetic frames captured in the failing test, before its Activity closes.
+                local image output
+                for image in artwork-display-diagnostic mini-touch-diagnostic; do
+                    output="$root/$image.png"
+                    if timeout 10s "${adb[@]}" exec-out run-as pl.prplus.archive cat "files/prplus-ui-$image.png" \
+                        > "$output.part" 2>/dev/null &&
+                        python3 ci/android-report.py validate-ui-image "$output.part" >/dev/null 2>&1; then
+                        mv "$output.part" "$output"
+                    else
+                        rm -f -- "$output.part"
+                    fi
+                done
             else
                 echo "Device offline or unreachable; no logcat or screenshot could be retrieved." \
                     >> "$root/device.txt"

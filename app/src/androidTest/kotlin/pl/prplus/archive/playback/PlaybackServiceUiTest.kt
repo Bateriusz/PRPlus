@@ -14,7 +14,6 @@ import android.os.SystemClock
 import android.view.InputDevice
 import android.view.MotionEvent
 import androidx.annotation.OptIn
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.hasContentDescription
@@ -28,8 +27,6 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
-import androidx.core.view.ViewCompat
-import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.Lifecycle
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
@@ -62,6 +59,7 @@ import pl.prplus.archive.catalog.Programme
 import pl.prplus.archive.catalog.PublicRadioArchive
 import pl.prplus.archive.catalog.RefreshMode
 import pl.prplus.archive.catalog.Station
+import pl.prplus.archive.UiDisplayGeometry
 import pl.prplus.archive.saveUiScreenshot
 import pl.prplus.archive.library.PersonalLibraries
 import java.util.UUID
@@ -120,6 +118,7 @@ class PlaybackServiceUiTest {
                     }
                     compose.onNodeWithTag("archive-back").performClick()
                     compose.onNodeWithTag("archive-mini-player").assertIsDisplayed()
+                    awaitMiniToggleLabel(context.getString(R.string.player_pause))
                     tapMiniPlayerControl(activity, "archive-mini-toggle")
                     awaitMiniToggleLabel(context.getString(R.string.archive_play))
                     tapMiniPlayerControl(activity, "archive-mini-toggle")
@@ -332,28 +331,29 @@ class PlaybackServiceUiTest {
     }
 
     private fun awaitMiniToggleLabel(label: String) {
-        compose.waitUntil(5_000) {
-            compose.onAllNodes(hasTestTag("archive-mini-toggle") and hasContentDescription(label)).fetchSemanticsNodes().isNotEmpty()
+        try {
+            compose.waitUntil(5_000) {
+                compose.onAllNodes(hasTestTag("archive-mini-toggle") and hasContentDescription(label)).fetchSemanticsNodes().isNotEmpty()
+            }
+        } catch (timeout: androidx.compose.ui.test.ComposeTimeoutException) {
+            runCatching { saveUiScreenshot("mini-touch-diagnostic") }
+            throw AssertionError("Real mini-player button did not report $label", timeout)
         }
     }
 
     private fun tapMiniPlayerControl(activity: ActivityScenario<MainActivity>, tag: String) {
-        var navigableArea: Rect? = null
-        activity.onActivity { current ->
-            val decor = current.window.decorView
-            val navigation = checkNotNull(ViewCompat.getRootWindowInsets(decor))
-                .getInsets(WindowInsetsCompat.Type.navigationBars())
-            val (x, y) = IntArray(2).also(decor::getLocationOnScreen)
-            navigableArea = Rect(
-                (x + navigation.left).toFloat(), (y + navigation.top).toFloat(),
-                (x + decor.width - navigation.right).toFloat(), (y + decor.height - navigation.bottom).toFloat(),
-            )
+        val target = compose.onNodeWithTag(tag).assertIsDisplayed().assertIsEnabled()
+        var inspected: Pair<UiDisplayGeometry, androidx.compose.ui.geometry.Rect>? = null
+        compose.waitUntil(5_000) {
+            val node = target.fetchSemanticsNode()
+            activity.onActivity { current ->
+                inspected = UiDisplayGeometry.read(current, node)?.let { it to it.onScreen(node.touchBoundsInRoot) }
+            }
+            inspected != null
         }
-
-        val node = compose.onNodeWithTag(tag).assertIsDisplayed().fetchSemanticsNode()
-        val hit = node.touchBoundsInRoot.translate(node.positionOnScreen - node.positionInRoot)
-        val safe = checkNotNull(navigableArea)
-        assertTrue("Mini-player touch bounds $hit cross the system navigation area; safe area is $safe",
+        val (screen, hit) = checkNotNull(inspected)
+        val safe = screen.safe
+        assertTrue("Mini-player touch bounds $hit cross the system navigation area; safe area is $safe; ${screen.diagnostics}",
             !hit.isEmpty && hit.left >= safe.left && hit.top >= safe.top && hit.right <= safe.right && hit.bottom <= safe.bottom)
         val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
         val down = SystemClock.uptimeMillis()

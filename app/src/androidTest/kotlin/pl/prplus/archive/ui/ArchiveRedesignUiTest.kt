@@ -14,7 +14,6 @@ import android.view.MotionEvent
 import android.view.Window
 import androidx.annotation.OptIn
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -60,6 +59,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import pl.prplus.archive.MainActivity
+import pl.prplus.archive.UiDisplayGeometry
 import pl.prplus.archive.R
 import pl.prplus.archive.catalog.ArchiveId
 import pl.prplus.archive.catalog.ArchiveMedia
@@ -557,26 +557,35 @@ class ArchiveRedesignUiTest {
     }
 
     private fun tapChecked(activity: ActivityScenario<MainActivity>, tag: String, checkIme: Boolean = false) {
-        var safe: Rect? = null
-        activity.onActivity { current ->
-            val decor = current.window.decorView
-            val insets = checkNotNull(ViewCompat.getRootWindowInsets(decor))
-            val system = insets.getInsets(WindowInsetsCompat.Type.navigationBars() or WindowInsetsCompat.Type.ime())
-            if (checkIme) assertTrue("Expected an actual keyboard above the nav bar", insets.isVisible(WindowInsetsCompat.Type.ime()))
-            val (x, y) = IntArray(2).also(decor::getLocationOnScreen)
-            safe = Rect((x + system.left).toFloat(), (y + system.top).toFloat(),
-                (x + decor.width - system.right).toFloat(), (y + decor.height - system.bottom).toFloat())
-        }
-        val node = ui.onNodeWithTag(tag).assertIsDisplayed().fetchSemanticsNode()
-        val hit = node.touchBoundsInRoot.translate(node.positionOnScreen - node.positionInRoot)
-        val bounds = checkNotNull(safe)
+        val target = ui.onNodeWithTag(tag).assertIsDisplayed()
+        var lastGeometry = "no focused window with delivered insets"
+        var point: Offset? = null
         val minimum = 48 * context.resources.displayMetrics.density
-        assertTrue("$tag hit=$hit; safe=$bounds; minimum=$minimum",
-            hit.width + 1 >= minimum && hit.height + 1 >= minimum &&
-                hit.left >= bounds.left && hit.top >= bounds.top && hit.right <= bounds.right && hit.bottom <= bounds.bottom)
+        try {
+            ui.waitUntil(8_000) {
+                val node = target.fetchSemanticsNode()
+                activity.onActivity { current ->
+                    val screen = UiDisplayGeometry.read(current, node)
+                    if (screen != null) {
+                        val hit = screen.onScreen(node.touchBoundsInRoot)
+                        val safe = screen.safe
+                        lastGeometry = "$tag hit=$hit; safe=$safe; minimum=$minimum; ime=${screen.imeVisible}; ${screen.diagnostics}"
+                        // Insets are asynchronous when SystemUI switches nav overlay, rotates,
+                        // or opens the keyboard; wait for the actual hit area to be laid out.
+                        if ((!checkIme || screen.imeVisible) && hit.width + 1 >= minimum && hit.height + 1 >= minimum &&
+                            hit.left >= safe.left && hit.top >= safe.top && hit.right <= safe.right && hit.bottom <= safe.bottom
+                        ) point = hit.center
+                    }
+                }
+                point != null
+            }
+        } catch (failure: androidx.compose.ui.test.ComposeTimeoutException) {
+            throw AssertionError(lastGeometry, failure)
+        }
+        val hit = checkNotNull(point)
         val down = SystemClock.uptimeMillis()
         for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
-            val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, hit.center.x, hit.center.y, 0)
+            val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, hit.x, hit.y, 0)
             try {
                 event.source = InputDevice.SOURCE_TOUCHSCREEN
                 assertTrue("Actual screen touch $tag", instrumentation.uiAutomation.injectInputEvent(event, true))
