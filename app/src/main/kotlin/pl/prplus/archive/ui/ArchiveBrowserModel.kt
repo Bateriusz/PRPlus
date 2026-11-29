@@ -4,6 +4,8 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -111,7 +113,10 @@ internal data class ArchiveBrowserState(
     val checkedEpisode: EntryKey? = null,
     val importStatus: IndexStatus? = null,
     val continuationLink: String? = null,
+    // Identifies the last explicit import receipt, including after a failure.
     val activeImportRoute: ArchiveRoute? = null,
+    // Non-null only while discovery has queued or is fetching this selection.
+    val priorityRoute: ArchiveRoute? = null,
     val programmeImport: ProgrammeImportInfo? = null,
     val workError: Boolean = false,
     val personalRows: List<PersonalRow> = emptyList(),
@@ -162,8 +167,14 @@ internal class ArchiveBrowserModel(
     // Ephemeral consent only. Recreating the ViewModel never starts a network session.
     private data class PriorityProgramme(
         val route: ArchiveRoute, val preview: ArchiveLinkPreview, var restart: Boolean,
-    )
+    ) {
+        var request: Job? = null
+    }
     private var priority: PriorityProgramme? = null
+        set(value) {
+            field = value
+            _state.update { it.copy(priorityRoute = value?.route) }
+        }
 
     private var inForeground = false
     private var startupClock: kotlin.time.TimeMark? = null
@@ -377,8 +388,9 @@ internal class ArchiveBrowserModel(
         if (current.work == ArchiveWork.DIRECTORIES && current.startup == null) clearWork()
         if (current.work == ArchiveWork.DISCOVERY) {
             // The running session picks this up after at most its single in-flight request.
+            if (priority?.route == current.route) return
             priority = selection
-            _state.update { it.copy(activeImportRoute = current.route, importError = false) }
+            _state.update { it.copy(activeImportRoute = current.route, importStatus = null, importError = false) }
         } else {
             beginWork(ArchiveWork.IMPORT) {
                 _state.update { it.copy(activeImportRoute = current.route) }
@@ -455,7 +467,7 @@ internal class ArchiveBrowserModel(
                 if (previousSelection !== selection) selectedSteps = 0
                 previousSelection = selection
                 if (selection != null && (ordinaryFinished || selectedSteps < PRIORITY_QUANTUM)) {
-                    val status = fetchSelected(selection)
+                    val status = fetchPriority(selection) ?: continue
                     if (status.failure != null || status.checkpoint == null) {
                         if (priority === selection) priority = null
                         selectedSteps = 0
@@ -484,6 +496,29 @@ internal class ArchiveBrowserModel(
                 if (requests % REQUEST_BATCH == 0 && (!ordinaryFinished || priority != null)) delay(250)
             } while (!ordinaryFinished || priority != null)
             reload()
+        }
+    }
+
+    /** Stop the explicit selection without cancelling unrelated foreground discovery. */
+    fun stopPriority(route: ArchiveRoute) {
+        val selected = priority ?: return
+        if (selected.route != route || _state.value.work != ArchiveWork.DISCOVERY) return
+        priority = null
+        selected.request?.cancel()
+    }
+
+    private suspend fun fetchPriority(selection: PriorityProgramme): IndexStatus? = coroutineScope {
+        val request = async(start = CoroutineStart.LAZY) { fetchSelected(selection) }
+        selection.request = request
+        try {
+            request.await()
+        } catch (cancelled: CancellationException) {
+            // If the whole discovery session was stopped, propagate its cancellation.
+            coroutineContext.ensureActive()
+            if (priority === selection) throw cancelled
+            null
+        } finally {
+            selection.request = null
         }
     }
 

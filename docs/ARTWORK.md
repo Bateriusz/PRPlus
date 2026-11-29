@@ -19,8 +19,7 @@ once, after the directory phase, to backfill existing indices.
 Home, catalogue, favourites, history, programme/episode details and both
 player screens resolve the same parent identity. The player service passes
 only the opaque reference in its private Media3 item extras. Visible artwork
-loads asynchronously through a shared 16 MiB bitmap LRU cache; one in-flight
-fetch at a time, short failure cooldown, bounded content/decode size, HTTPS,
+loads asynchronously through a shared 16 MiB bitmap LRU cache; one in-flight fetch per class (station or programme), cache hits without waiting on HTTP, short failure cooldown, bounded content/decode size, HTTPS,
 no cookies, credentials, redirects or persistent image cache. Unavailable
 or unrecognized source artwork uses the original local cover. Leaving a screen
 or foreground cancels its pending image request. No audio policy changes.
@@ -41,10 +40,13 @@ does not establish redistribution permission.
 
 ## Published image framing and official station logos
 
-Published programme images and logos use ContentScale.Fit, centered inside
-the existing square without painting the unused space or clipping source
-pixels. Alpha and original colors remain unchanged; fallback artwork retains
-its original rounded shape.
+Published programme images use ContentScale.Fit, centered inside the existing
+square without painting unused space or clipping source pixels. Station marks
+use the same full-image fit, with a neutral plate behind their original alpha:
+charcoal for the white Jedynka, Dwójka, Trójka and PR24 marks, white for the
+dark Czwórka and Chopin marks and the Dzieciom asset. This keeps the station
+marks legible in both appearances without tinting or editing their pixels.
+Fallback artwork retains its original rounded shape.
 
 Station logos use a separate fixed identity map (PublicStationLogos.kt).
 These are the publisher's declared assets, not guesses based on names or
@@ -67,8 +69,8 @@ the single Chopin publisher image endpoint; no general new image proxy is
 accepted. The mapping works with existing station rows without a database
 upgrade or extra splash requests. The same image cache and foreground
 cancellation are reused for station chips, rows and detail headers.
-The authoring environment could not retrieve actual image bytes; visual
-contrast and live asset availability must still be checked in the APK.
+The seven pinned assets were available during the R12 review. Instrumentation
+uses synthetic assets; live presentation in the APK is an owner smoke check.
 The local fallback remains available offline. Rights/branding clearance
 remains the PRP-8 release gate.
 

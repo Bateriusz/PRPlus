@@ -288,7 +288,7 @@ internal fun ArchiveBrowserScreen(
                 val scopedProgress = state.work == ArchiveWork.IMPORT &&
                     (state.route == ArchiveRoute.Import || state.route == state.activeImportRoute)
                 val selectedProgress = state.work == ArchiveWork.DISCOVERY &&
-                    state.activeImportRoute == state.route && state.route.kind == ArchiveScreenKind.PROGRAMME
+                    state.priorityRoute == state.route
                 if (globalProgress || scopedProgress || selectedProgress) {
                     item("foreground-progress") {
                         Body {
@@ -301,7 +301,9 @@ internal fun ArchiveBrowserScreen(
                                 progressText,
                                 Modifier.testTag(if (globalProgress) "archive-catalogue-progress" else "archive-import-progress").semantics { liveRegion = LiveRegionMode.Polite },
                             )
-                            TextButton(model::pauseNetworkWork, Modifier.heightIn(min = 48.dp)) {
+                            TextButton({
+                                if (selectedProgress) model.stopPriority(state.route) else model.pauseNetworkWork()
+                            }, Modifier.heightIn(min = 48.dp)) {
                                 Text(stringResource(R.string.archive_stop))
                             }
                         }
@@ -425,12 +427,10 @@ internal fun ArchiveBrowserScreen(
                                     Text(stringResource(R.string.archive_import_partial_failed), color = MaterialTheme.colorScheme.error)
                                 }
                                 state.programmeImport?.let { info ->
-                                    val runningHere = state.work != null && state.activeImportRoute == state.route &&
-                                        !state.importError && state.importStatus?.checkpoint != null
                                     FilledTonalButton(
                                         model::continueImport,
                                         Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("programme-fetch"),
-                                        enabled = state.work != ArchiveWork.IMPORT && !runningHere,
+                                        enabled = state.work != ArchiveWork.IMPORT && !selectedProgress,
                                     ) {
                                         Text(stringResource(when {
                                             info.complete -> R.string.archive_refresh_programme

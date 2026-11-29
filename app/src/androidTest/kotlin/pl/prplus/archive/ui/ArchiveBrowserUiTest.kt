@@ -7,6 +7,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.hasTestTag
@@ -321,6 +322,11 @@ class ArchiveBrowserUiTest {
             ui.onNodeWithTag("programme-fetch").performClick()
             finishFirstPage.complete(Unit)
             ui.waitUntil(12_000) { secondBatch.isCompleted }
+            ui.onNodeWithTag("archive-screen").performScrollToIndex(0)
+            ui.onNodeWithTag("archive-import-progress").assertDoesNotExist()
+            ui.onNodeWithText("Zatrzymaj").assertDoesNotExist()
+            ui.onNodeWithTag("archive-screen").performScrollToNode(hasTestTag("programme-fetch"))
+            ui.onNodeWithTag("programme-fetch").assertIsEnabled()
             ui.runOnIdle {
                 assertEquals(listOf("global:1", "selected:1", "selected:2", "selected:3", "global:2"), events.take(5))
                 assertEquals(6, selectedPages)
@@ -335,6 +341,63 @@ class ArchiveBrowserUiTest {
             }
             ui.waitUntil(12_000) { session.state.value.work == null && globalPages == 20 }
             ui.runOnIdle { assertEquals(26, events.size) }
+        } finally { ui.runOnIdle { session.viewModelScope.cancel() } }
+    }
+
+    @Test
+    fun failedSelectionKeepsItsReceiptAndStoppingARetryLeavesGlobalWorkRunning() {
+        val base = Fixture()
+        val globalStarted = List(3) { CompletableDeferred<Unit>() }
+        val globalRelease = List(3) { CompletableDeferred<Unit>() }
+        val retryStarted = CompletableDeferred<Unit>()
+        val retryCancelled = CompletableDeferred<Unit>()
+        var global = 0
+        var selected = 0
+        val data = object : ArchiveBrowserData by base {
+            override suspend fun programmeImport(programme: ArchiveRow) =
+                ProgrammeImportInfo(Fixture.PROGRAMME_LINK, base.status(), 0)
+            override suspend fun refresh(restart: Boolean): IndexStatus {
+                val page = global++
+                globalStarted[page].complete(Unit)
+                globalRelease[page].await()
+                return base.status().copy(checkpoint = if (page < 2) "next" else null)
+            }
+            override suspend fun import(preview: ArchiveLinkPreview, restart: Boolean): ArchiveImport {
+                if (++selected == 1) return ArchiveImport(base.status().copy(failure = SourceFailure.INVALID_METADATA), null)
+                retryStarted.complete(Unit)
+                try { awaitCancellation() } finally { retryCancelled.complete(Unit) }
+            }
+        }
+        val session = ArchiveBrowserModel(data)
+        try {
+            ui.setContent { PRPlusTheme { ArchiveBrowserScreen(session) } }
+            ui.runOnIdle { session.discover() }
+            ui.waitUntil(8_000) { globalStarted[0].isCompleted }
+            ui.runOnIdle { session.open(ArchiveRow(base.knownProgramme)) }
+            fun fetch() {
+                ui.onNodeWithTag("archive-screen").performScrollToNode(hasTestTag("programme-fetch"))
+                ui.onNodeWithTag("programme-fetch").assertIsEnabled().performClick()
+            }
+            ui.waitUntil(8_000) { session.state.value.programmeImport != null }
+            fetch()
+            globalRelease[0].complete(Unit)
+            ui.waitUntil(8_000) { globalStarted[1].isCompleted }
+            ui.onNodeWithTag("archive-screen").performScrollToIndex(0)
+            ui.onNodeWithTag("archive-import-progress").assertDoesNotExist()
+            ui.onNodeWithText("Zatrzymaj").assertDoesNotExist()
+            show("Nie udało się odczytać wszystkich stron. Zapisane odcinki nadal są dostępne.")
+            fetch()
+            globalRelease[1].complete(Unit)
+            ui.waitUntil(8_000) { retryStarted.isCompleted }
+            clickText("Zatrzymaj")
+            ui.waitUntil(8_000) { retryCancelled.isCompleted && globalStarted[2].isCompleted }
+            ui.runOnIdle { assertEquals(ArchiveWork.DISCOVERY, session.state.value.work) }
+            ui.onNodeWithTag("archive-screen").performScrollToIndex(0)
+            ui.onNodeWithTag("archive-import-progress").assertDoesNotExist()
+            ui.onNodeWithText("Zatrzymaj").assertDoesNotExist()
+            globalRelease[2].complete(Unit)
+            ui.waitUntil(8_000) { session.state.value.work == null }
+            ui.runOnIdle { assertEquals(3, global); assertEquals(2, selected) }
         } finally { ui.runOnIdle { session.viewModelScope.cancel() } }
     }
 

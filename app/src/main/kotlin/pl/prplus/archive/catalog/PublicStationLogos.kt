@@ -17,6 +17,8 @@ internal object PublicStationLogos {
         "chopin" to "https://reklama.polskieradio.pl/_next/image?q=75&url=%2F_next%2Fstatic%2Fmedia%2Fchopin-c.603f3efe.png&w=256",
     )
 
+    fun isAssetUrl(url: String): Boolean = url in urls.values
+
     fun reference(id: ArchiveId): String? =
         if (id.namespace == PublicRadioArchive.NAMESPACE && id.sourceKey in urls) PREFIX + id.sourceKey else null
 

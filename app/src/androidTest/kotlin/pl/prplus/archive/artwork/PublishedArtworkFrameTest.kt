@@ -19,6 +19,9 @@ import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import pl.prplus.archive.catalog.ArchiveId
+import pl.prplus.archive.catalog.PublicRadioArchive
+import pl.prplus.archive.ui.PublishedStationLogoFrame
 import pl.prplus.archive.ui.PublishedArtworkFrame
 
 @RunWith(AndroidJUnit4::class)
@@ -52,6 +55,34 @@ class PublishedArtworkFrameTest {
         assertEquals(Color.Blue.toArgb(), t[t.width / 2, t.height * 9 / 10].toArgb())
         assertEquals(dark.toArgb(), w[w.width / 2, w.height / 2].toArgb())
         assertEquals(light.toArgb(), t[t.width / 2, t.height / 2].toArgb())
+    }
+
+    @Test fun stationMarksRetainWhiteAndBlackGlyphsAgainstBothThemeSurfaces() {
+        fun glyph(argb: Int) = Bitmap.createBitmap(20, 10, Bitmap.Config.ARGB_8888).apply {
+            for (y in 2..7) for (x in 6..13) setPixel(x, y, argb)
+        }
+        val marks = listOf(
+            Triple("trojka", glyph(android.graphics.Color.WHITE), Color.White),
+            Triple("czworka", glyph(android.graphics.Color.BLACK), Color.Black),
+        )
+        val surfaces = listOf(Color.White, Color.Black)
+        ui.setContent {
+            Column {
+                for ((id, bitmap, _) in marks) for ((index, surface) in surfaces.withIndex()) {
+                    Box(Modifier.size(48.dp).background(surface).testTag("$id:$index")) {
+                        PublishedStationLogoFrame(bitmap, ArchiveId(PublicRadioArchive.NAMESPACE, id), Modifier.matchParentSize())
+                    }
+                }
+            }
+        }
+        for ((id, _, foreground) in marks) for (index in surfaces.indices) {
+            val pixels = ui.onNodeWithTag("$id:$index").captureToImage().toPixelMap()
+            assertEquals(foreground.toArgb(), pixels[pixels.width / 2, pixels.height / 2].toArgb())
+            val expected = if (id == "trojka") Color(0xff202124) else Color.White
+            // The letterbox and a transparent pixel inside the source see the same plate.
+            assertEquals(expected.toArgb(), pixels[pixels.width / 2, pixels.height / 10].toArgb())
+            assertEquals(expected.toArgb(), pixels[pixels.width / 10, pixels.height / 2].toArgb())
+        }
     }
 
     private fun striped(width: Int, height: Int, horizontal: Boolean): Bitmap =

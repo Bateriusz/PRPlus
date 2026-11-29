@@ -28,13 +28,19 @@ internal class ProgrammeArtworkCache(private val fetch: suspend (String) -> Bitm
         override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount
     }
     private val failures = LruCache<String, Long>(256)
-    private val serial = Mutex()
+    private val stations = Mutex()
+    private val programmes = Mutex()
     suspend fun load(reference: String): Bitmap? {
         val url = PublicStationLogos.url(reference) ?: PublicArtwork.url(reference) ?: return null
-        return serial.withLock {
+        // LruCache operations are synchronized internally. Hits never wait on HTTP;
+        // a miss shares one of two bounded lanes and rechecks once it acquires it.
+        // Classify the resolved URL, not the input token: aliases coalesce too.
+        pictures.get(url)?.let { return it }
+        if (coolingDown(url)) return null
+        val lane = if (PublicStationLogos.isAssetUrl(url)) stations else programmes
+        return lane.withLock {
             pictures.get(url)?.let { return@withLock it }
-            val now = SystemClock.elapsedRealtime()
-            if ((failures.get(url) ?: 0L) > now) return@withLock null
+            if (coolingDown(url)) return@withLock null
             val bitmap = try { fetch(url) }
             catch (cancelled: CancellationException) { throw cancelled }
             catch (_: IOException) { null }
@@ -47,6 +53,8 @@ internal class ProgrammeArtworkCache(private val fetch: suspend (String) -> Bitm
         }
     }
 
+    private fun coolingDown(url: String): Boolean =
+        (failures.get(url) ?: 0L) > SystemClock.elapsedRealtime()
 }
 
 internal object ProgrammeArtworkLoader {

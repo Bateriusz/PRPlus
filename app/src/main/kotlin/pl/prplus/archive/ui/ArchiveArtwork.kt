@@ -1,5 +1,6 @@
 package pl.prplus.archive.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.runtime.getValue
@@ -89,7 +90,8 @@ internal fun ArchiveArtwork(
         if (image != null) {
             val tag = if (station != null) "published-station-art:${station.sourceKey}" else "published-programme-art"
             Box(Modifier.matchParentSize().testTag(tag)) {
-                PublishedArtworkFrame(image, Modifier.matchParentSize().then(identity))
+                if (station != null) PublishedStationLogoFrame(image, station, Modifier.matchParentSize())
+                else PublishedArtworkFrame(image, Modifier.matchParentSize().then(identity))
             }
         } else Canvas(Modifier.matchParentSize().clip(RoundedCornerShape(14.dp)).then(identity)) {
             scale(size.width / 100f, size.height / 100f, pivot = Offset.Zero) {
@@ -101,6 +103,17 @@ internal fun ArchiveArtwork(
             }
         }
     }
+}
+
+// Pinned publisher assets carry their own unmodified glyph colours. Use a neutral
+// plate only for station marks so white/black lettering survives either app theme.
+@Composable
+internal fun PublishedStationLogoFrame(image: Bitmap, station: ArchiveId, modifier: Modifier = Modifier) {
+    val plate = when (station.sourceKey) {
+        "jedynka", "dwojka", "trojka", "pr24" -> Color(0xff202124)
+        else -> Color.White
+    }
+    PublishedArtworkFrame(image, modifier.background(plate))
 }
 
 // No fill or clip: Fit preserves every source pixel and the surrounding

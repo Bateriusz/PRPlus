@@ -38,7 +38,10 @@ come from the existing original theme and icon.
   its checkpoint or completion. See [public source boundaries](ARCHIVE_PUBLIC.md).
 - **Partial/offline:** the dedicated catalogue-status screen in Settings displays
   index coverage, last successful observation, gaps, saved counts, live progress,
-  typed errors and retry/continue/stop actions. The normal browsing screens stay clean. An empty local result
+  typed errors and retry/continue/stop actions. A programme detail shows progress
+  and Stop only for its own outstanding fetch. A priority fetch can be stopped
+  without interrupting an unrelated catalogue pass; its last failure remains
+  visible after its own progress disappears. The normal browsing screens stay clean. An empty local result
   does not prove an episode is absent online. Refresh/import retries are
   explicit and preserve saved data and source backoff. Leaving the app
   cancels network work, leaving committed checkpoints intact.

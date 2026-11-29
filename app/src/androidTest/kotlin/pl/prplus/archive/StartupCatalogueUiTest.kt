@@ -256,6 +256,8 @@ class StartupCatalogueUiTest {
                 ActivityScenario.launch<MainActivity>(launcher()).use {
                     ui.waitUntil(8_000) { ui.onAllNodesWithTag("archive-tab-home").fetchSemanticsNodes().isNotEmpty() }
                     ui.onNodeWithTag("archive-startup").assertDoesNotExist()
+                    ui.onNodeWithTag("archive-recover-index").assertDoesNotExist()
+                    openCatalogueStatus()
                     ui.onNodeWithTag("archive-screen").performScrollToNode(hasTestTag("archive-recover-index"))
                     ui.onNodeWithTag("archive-recover-index").assertIsDisplayed()
                     assertEquals("Stop the entire source for $reason",listOf(stations.first().path),calls.toList())
@@ -283,6 +285,9 @@ class StartupCatalogueUiTest {
                 ArchiveRepository(context, db).use { repo ->
                     ui.waitUntil(10_000) { calls.size == 19 && runBlocking { source.catalogueStatus(repo).checkpoint == null } }
                     assertEquals(2, runBlocking { source.catalogueStatus(repo).inventory?.gaps })
+                    ui.onNodeWithTag("archive-recover-index").assertDoesNotExist()
+                    openCatalogueStatus()
+                    assertEquals("Opening status must not retry automatically", 19, calls.size)
                     episodeRecovered.set(true)
                     ui.onNodeWithTag("archive-screen").performScrollToNode(hasTestTag("archive-recover-index"))
                     ui.onNodeWithTag("archive-recover-index").performClick()
