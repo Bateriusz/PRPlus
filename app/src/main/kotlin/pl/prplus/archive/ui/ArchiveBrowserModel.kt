@@ -320,9 +320,13 @@ internal class ArchiveBrowserModel(
                         selectedSteps = 0
                     } else selectedSteps++
                     // Quota and connectivity failures apply to the entire source.
-                    if (status.failure == SourceFailure.OFFLINE || status.failure == SourceFailure.RATE_LIMITED ||
+                    if (status.failure in setOf(SourceFailure.OFFLINE, SourceFailure.RATE_LIMITED,
+                            SourceFailure.NOT_AUTHORIZED, SourceFailure.TIMEOUT, SourceFailure.TEMPORARILY_UNAVAILABLE) ||
                         status.retryNotBefore != null
-                    ) break
+                    ) {
+                        _state.update { it.copy(status = it.status?.copy(failure=status.failure, retryNotBefore=status.retryNotBefore)) }
+                        break
+                    }
                 } else {
                     val status = data.refresh(restart = globalSteps == 0 && reset)
                     globalSteps++
@@ -349,12 +353,12 @@ internal class ArchiveBrowserModel(
         val episode = row.entry as? Episode ?: return
         if (row.hasMp3 || !row.canCheckDetail || _state.value.route != ArchiveRoute.from(episode.key)) return
         beginWork(ArchiveWork.IMPORT) {
-            _state.update { it.copy(activeImportRoute = ArchiveRoute.from(episode.key), checkedEpisode = episode.key,
+            _state.update { it.copy(activeImportRoute = ArchiveRoute.from(episode.key), checkedEpisode = null,
                 importStatus = null) }
             val receipt = data.refreshEpisode(episode)
             _state.update { it.copy(
                 importStatus = receipt?.status, importError = receipt == null || receipt.target != episode.key || receipt.status.failure != null,
-                checkedEpisode = episode.key,
+                checkedEpisode = episode.key.takeIf { receipt?.target == it && receipt?.status?.failure == null },
             ) }
             reload()
         }

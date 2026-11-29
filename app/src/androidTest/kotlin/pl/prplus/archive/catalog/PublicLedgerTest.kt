@@ -134,6 +134,45 @@ class PublicLedgerTest {
         Unit
     }
 
+    @Test fun changingOffsetsRevisitEarlierMissingArticlesAndBoundNeverStableSources() = runBlocking {
+        val programme=path("dwojka",755)
+        for (scenario in listOf("growth","constant_overlap","unstable")) {
+            val name="public-mutation-${UUID.randomUUID()}.db"
+            var calls=0
+            val source=PublicRadioArchive.withTransport(PublicCatalogueTransport { p,_ ->
+                val page=p.substringAfter("?page=","1").toInt()
+                val beforeMutation=calls++==0
+                val total=if(scenario=="growth" && !beforeMutation) 21 else 20
+                val start=when {
+                    scenario=="unstable" -> 101 // distinct articles within a page, duplicated across the boundary
+                    beforeMutation -> 101
+                    else -> 100+(page-1)*10
+                }
+                val rows=(start until start+minOf(10,total-(page-1)*10)).joinToString(",") {
+                    """{"articleId":$it,"title":"article $it"}"""
+                }
+                document(p,"""{"antenna":"dwojka","categoryId":755,"total":$total,"showName":"Programme","showEpisodes":[$rows]}""")
+            },sites,clock)
+            try {
+                ArchiveRepository(context,name,clock).use { repo ->
+                    val status=source.importLink(repo,"https://www.polskieradio.pl"+programme,40)
+                    if(scenario=="unstable") {
+                        assertEquals(SourceFailure.REVISION_CHANGED,status.failure)
+                        assertTrue(status.inventory!!.gaps>0)
+                        assertTrue("No busy loop",calls in 3..7)
+                    } else {
+                        assertNull(status.failure)
+                        assertEquals(1,status.inventory!!.completed)
+                        assertEquals(if(scenario=="growth")21L else 20L,status.counts.episodes)
+                        assertNotNull(repo.entry(EntryKey(EntryKind.EPISODE,ArchiveId(source.namespace,"dwojka:755:100"))))
+                        assertTrue("Earlier page revisited",calls>=4)
+                    }
+                }
+            } finally { context.deleteDatabase(name) }
+        }
+        Unit
+    }
+
     @Test fun rateLimitAcrossProcessAndDirectRouteDoesNotSpendAnotherRequest() = runBlocking {
         val name = "public-quota-${UUID.randomUUID()}.db"
         val calls = mutableListOf<String>()

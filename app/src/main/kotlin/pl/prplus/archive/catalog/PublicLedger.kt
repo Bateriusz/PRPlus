@@ -10,7 +10,7 @@ internal data class PublicTicket(val station: PublicStationDirectory, val catego
 
 internal data class PublicPageReceipt(
     val ticket: PublicTicket, val programmes: List<PublicProgrammeLink> = emptyList(),
-    val reported: Int? = null, val gap: SourceFailure? = null,
+    val reported: Int? = null, val gap: SourceFailure? = null, val articles: List<String> = emptyList(),
 )
 
 internal interface PlannedObservation : ScopedObservation { val ticket: PublicTicket; val receipt: PublicPageReceipt? }
@@ -21,6 +21,7 @@ internal interface PlannedObservation : ScopedObservation { val ticket: PublicTi
  * and every other value is a retryable *named* gap. Nothing here certifies decoder success.
  */
 internal object PublicLedger {
+    private const val MAX_REPAIRS = 2
     fun create(db: SQLiteDatabase) {
         db.execSQL("""CREATE TABLE IF NOT EXISTS public_lane(
             station TEXT NOT NULL, category INTEGER NOT NULL, path TEXT NOT NULL,
@@ -29,6 +30,12 @@ internal object PublicLedger {
             station TEXT NOT NULL, category INTEGER NOT NULL, page INTEGER NOT NULL,
             outcome TEXT, observed_at INTEGER, PRIMARY KEY(station,category,page),
             FOREIGN KEY(station,category) REFERENCES public_lane(station,category))""")
+        db.execSQL("""CREATE TABLE IF NOT EXISTS public_seen(station TEXT, category INTEGER, page INTEGER,
+            article TEXT NOT NULL, PRIMARY KEY(station,category,page,article),
+            FOREIGN KEY(station,category,page) REFERENCES public_page(station,category,page) ON DELETE CASCADE)""")
+        db.execSQL("CREATE INDEX IF NOT EXISTS public_article_page ON public_seen(station,category,article,page)")
+        db.execSQL("""CREATE TABLE IF NOT EXISTS public_repair(station TEXT,category INTEGER,attempts INTEGER NOT NULL,
+            PRIMARY KEY(station,category), FOREIGN KEY(station,category) REFERENCES public_lane(station,category))""")
         db.execSQL("CREATE INDEX IF NOT EXISTS public_queue ON public_page(outcome,(category!=0),page,station,category)")
         db.execSQL("CREATE INDEX IF NOT EXISTS public_selected ON public_page(station,category,outcome,page)")
     }
@@ -72,6 +79,7 @@ internal object PublicLedger {
 
     /** Recheck only failures on retry, or revisit successful observations on a fresh explicit pass. */
     private fun reset(db: SQLiteDatabase, where: String, args: Array<String>) {
+        db.execSQL("DELETE FROM public_repair WHERE $where",args)
         val hasGaps = db.rawQuery("SELECT 1 FROM public_page WHERE $where AND outcome!='OK' LIMIT 1", args).use { it.moveToFirst() }
         if (hasGaps) {
             // A now-missing tail can be a decreased publisher total, not a permanent
@@ -130,14 +138,42 @@ internal object PublicLedger {
                 }
                 if (changed) db.execSQL("UPDATE public_page SET outcome=NULL WHERE station=? AND category=? AND page=1",child)
             }
-            receipt.reported?.takeIf { it != prior?.second }?.let { total ->
+            receipt.reported?.let { total ->
                 val last = maxOf(1, (total + EPISODES_PER_PAGE - 1) / EPISODES_PER_PAGE)
-                db.execSQL("UPDATE public_lane SET reported=? WHERE station=? AND category=?", arrayOf<Any>(total,*key))
-                // When the publisher shrinks its listing, retire now-out-of-range page tickets.
-                // Previously indexed episodes and all personal state remain untouched.
-                db.execSQL("DELETE FROM public_page WHERE station=? AND category=? AND page>?", arrayOf<Any>(*key,last))
-                db.execSQL("""WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<?)
-                    INSERT OR IGNORE INTO public_page(station,category,page) SELECT ?,?,i FROM n""", arrayOf<Any>(last,*key))
+                if (total != prior?.second) {
+                    db.execSQL("UPDATE public_lane SET reported=? WHERE station=? AND category=?", arrayOf<Any>(total,*key))
+                    // Never delete archive entries on disappearance or shifting offset pages.
+                    db.execSQL("DELETE FROM public_page WHERE station=? AND category=? AND page>?", arrayOf<Any>(*key,last))
+                    db.execSQL("""WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<?)
+                        INSERT OR IGNORE INTO public_page(station,category,page) SELECT ?,?,i FROM n""", arrayOf<Any>(last,*key))
+                }
+                val changed = prior?.second != null && total != prior.second
+                // A repeat article on two different offsets is direct evidence of a moving page
+                // boundary, even when total stayed constant. Revisit earlier pages as well.
+                val ids = receipt.articles.distinct()
+                val overlaps = ids.isNotEmpty() && db.rawQuery("""SELECT 1 FROM public_seen s
+                    JOIN public_page p USING(station,category,page) WHERE s.station=? AND s.category=?
+                    AND s.page!=? AND p.outcome='OK' AND s.article IN (${ids.joinToString(",") { "?" }})
+                    LIMIT 1""",arrayOf(*key,t.page.toString(),*ids.toTypedArray())).use { it.moveToFirst() }
+                if (changed || overlaps || ids.size != receipt.articles.size) {
+                    val attempts = db.rawQuery("SELECT attempts FROM public_repair WHERE station=? AND category=?",key).use {
+                        if (it.moveToFirst()) it.getInt(0) else 0
+                    }
+                    val exhausted = attempts >= MAX_REPAIRS
+                    db.execSQL("INSERT OR REPLACE INTO public_repair VALUES(?,?,?)",arrayOf<Any>(*key,attempts+1))
+                    db.execSQL("DELETE FROM public_seen WHERE station=? AND category=?",key)
+                    if (exhausted) {
+                        db.execSQL("UPDATE public_page SET outcome='REVISION_CHANGED' WHERE station=? AND category=?",key)
+                        return
+                    }
+                    db.execSQL("UPDATE public_page SET outcome=NULL WHERE station=? AND category=?",key)
+                    // A fresh, noncontradictory page one can start the repaired range immediately.
+                    if (t.page != 1 || ids.size != receipt.articles.size) return
+                }
+                db.execSQL("DELETE FROM public_seen WHERE station=? AND category=? AND page=?",arrayOf<Any>(*key,t.page))
+                ids.forEach { id ->
+                    db.execSQL("INSERT INTO public_seen VALUES(?,?,?,?)",arrayOf<Any>(*key,t.page,id))
+                }
             }
         }
         db.execSQL("UPDATE public_page SET outcome=?, observed_at=? WHERE station=? AND category=? AND page=?",

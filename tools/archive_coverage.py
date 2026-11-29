@@ -10,8 +10,8 @@ SOURCE = "polskie-radio-public-web"
 
 def coverage(conn):
     conn.row_factory = sqlite3.Row
-    if conn.execute("pragma user_version").fetchone()[0] != 5:
-        raise ValueError("Expected PRP-12 archive schema version 5")
+    if conn.execute("pragma user_version").fetchone()[0] != 6:
+        raise ValueError("Expected PRP-12 archive schema version 6")
     rows = {}
 
     def programme(station, category):

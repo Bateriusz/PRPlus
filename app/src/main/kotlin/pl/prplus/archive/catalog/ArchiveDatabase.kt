@@ -37,7 +37,7 @@ private fun ArchiveNamespace.syncKey(scope: String?): String =
 internal class InvalidPage(val failure: SourceFailure) : Exception()
 
 internal class ArchiveDatabase(context: Context, name: String?) :
-    SQLiteOpenHelper(context.applicationContext, name, null, 5) {
+    SQLiteOpenHelper(context.applicationContext, name, null, 6) {
 
     override fun onConfigure(db: SQLiteDatabase) {
         db.setForeignKeyConstraintsEnabled(true)
@@ -132,7 +132,7 @@ internal class ArchiveDatabase(context: Context, name: String?) :
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        check(oldVersion in 1..4 && newVersion == 5)
+        check(oldVersion in 1..5 && newVersion == 6)
         if (oldVersion == 1) {
             db.execSQL("ALTER TABLE archive_sync ADD COLUMN skipped_listings INTEGER NOT NULL DEFAULT 0")
             db.execSQL("ALTER TABLE archive_sync ADD COLUMN last_observed_at INTEGER")
@@ -141,6 +141,9 @@ internal class ArchiveDatabase(context: Context, name: String?) :
         if (oldVersion < 4) createBrowseIndexes(db)
         PublicLedger.create(db)
         if (oldVersion == 4) PublicLedger.migrateDirectImports(db)
+        // Pre-review v5 kept totals but no article spans, so a completed or partial range
+        // cannot prove its boundary composition. Preserve entries, refresh tickets on consent.
+        if (oldVersion == 5) db.execSQL("UPDATE public_page SET outcome=NULL WHERE category!=0 AND outcome='OK'")
     }
 
     private fun createBrowseIndexes(db: SQLiteDatabase) {

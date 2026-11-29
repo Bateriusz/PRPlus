@@ -21,13 +21,17 @@ installed. No verified external decoder trace was available for that report.
    a global crawl. Calendar time for an entire catalogue can be substantial; no background crawler
    is installed.
 3. Local list paging just displays saved rows. Source paging registers fresh stable article IDs and
-   search terms atomically with SQLite page receipts. SQLite schema v5 adds a station/category ledger
+   search terms atomically with SQLite page receipts. SQLite schema v6 adds a station/category ledger
    and per-page outcomes. Categories, not mutable station array indexes or file UUIDs, are lanes.
    Partial verified v4 direct checkpoints resume at the next page. Ambiguous old global positions
    are re-observed rather than guessed. Existing search, personal library, favourites, history and
    listening positions are not rebuilt or removed. An observed page-total shrink retires invalid
    page *tickets*, not archived rows, so retained unique counts can exceed today's published total.
-4. Invalid listing/schema pages are quarantined independently; later admitted pages run. A failed
+4. A changed listing total or an article appearing across two observed page offsets triggers a bounded
+   re-read of that programme, including its earlier pages. Two repairs are allowed per explicit
+   attempt; a source that keeps shifting becomes a named REVISION_CHANGED gap, not a success.
+   Undetectable reshuffling is still possible without a publisher snapshot.
+   Invalid listing/schema pages are quarantined independently; later admitted pages run. A failed
    first page leaves an unknown denominator. A retry revalidates the first page of the affected
    lane and retries its gaps. Recheck a successful session explicitly to observe source changes.
    An authorization denial or offline condition stops the session. A timeout or server outage stops

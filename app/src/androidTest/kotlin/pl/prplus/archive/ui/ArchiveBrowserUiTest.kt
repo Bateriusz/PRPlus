@@ -196,6 +196,70 @@ class ArchiveBrowserUiTest {
     }
 
     @Test
+    fun stoppingPendingDetailLookupDoesNotReportACompletedNegativeObservation() {
+        val base = Fixture()
+        val target = Episode(ArchiveId(base.namespace,"pending-detail"),base.knownProgramme.id,"Pending")
+        val row = ArchiveRow(target,canCheckDetail=true)
+        val requested = CompletableDeferred<Unit>()
+        val never = CompletableDeferred<ArchiveImport?>()
+        val data = object : ArchiveBrowserData by base {
+            override suspend fun row(key: EntryKey): ArchiveRow? = if(key==target.key) row else base.row(key)
+            override suspend fun refreshEpisode(episode: Episode): ArchiveImport? {
+                requested.complete(Unit)
+                return never.await()
+            }
+        }
+        val session = ArchiveBrowserModel(data)
+        try {
+            ui.setContent { PRPlusTheme { ArchiveBrowserScreen(session) } }
+            ui.runOnIdle { session.open(row) }
+            ui.waitUntil(8_000) { session.state.value.detail?.key==target.key }
+            ui.runOnIdle { session.checkEpisode() }
+            ui.waitUntil(8_000) { requested.isCompleted }
+            ui.runOnIdle { session.pauseNetworkWork() }
+            ui.waitUntil(8_000) { session.state.value.work==null && !session.state.value.loading }
+            assertEquals(null,session.state.value.checkedEpisode)
+            assertTrue(!session.state.value.importError)
+        } finally { ui.runOnIdle { session.viewModelScope.cancel() } }
+    }
+
+    @Test
+    fun denialFromPriorityWorkStopsTheWholeForegroundSession() {
+        val base = Fixture()
+        val first = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        var ordinary = 0
+        var selected = 0
+        val data = object : ArchiveBrowserData by base {
+            override suspend fun programmeImport(programme: ArchiveRow) =
+                ProgrammeImportInfo(Fixture.PROGRAMME_LINK,base.status(),0)
+            override suspend fun refresh(restart: Boolean): IndexStatus {
+                ordinary++
+                first.complete(Unit)
+                release.await()
+                return base.status().copy(checkpoint="next")
+            }
+            override suspend fun import(preview: ArchiveLinkPreview, restart: Boolean): ArchiveImport {
+                selected++
+                return ArchiveImport(base.status().copy(failure=SourceFailure.NOT_AUTHORIZED),null)
+            }
+        }
+        val session = ArchiveBrowserModel(data)
+        try {
+            ui.setContent { PRPlusTheme { ArchiveBrowserScreen(session) } }
+            ui.runOnIdle { session.discover() }
+            ui.waitUntil(8_000) { first.isCompleted }
+            ui.runOnIdle { session.open(ArchiveRow(base.knownProgramme)) }
+            ui.waitUntil(8_000) { session.state.value.programmeImport != null }
+            ui.runOnIdle { session.continueImport() }
+            release.complete(Unit)
+            ui.waitUntil(8_000) { selected > 0 && session.state.value.work == null }
+            assertEquals(1,ordinary)
+            assertEquals(1,selected)
+        } finally { ui.runOnIdle { session.viewModelScope.cancel() } }
+    }
+
+    @Test
     fun foregroundSessionAutomaticallyAdvancesBatchesAndGivesSelectedProgrammeFirstTurn() {
         val base = Fixture()
         val events = mutableListOf<String>()

@@ -123,7 +123,7 @@ class PublicRadioArchive private constructor(
             } else {
                 val programme = PublicProgrammeLink(ticket.category,ticket.path)
                 val listing = PublicCatalogueHtml.episodes(html,station,programme,ticket.page)
-                receipt = PublicPageReceipt(ticket,reported = listing.reportedTotal)
+                receipt = PublicPageReceipt(ticket,reported = listing.reportedTotal,articles = listing.episodes.map { it.id.sourceKey })
                 listOf(station.entry(),checkNotNull(programme.copy(title=listing.showName).entry(station))) + listing.episodes
             }
             ArchiveReply.Page(CONTRACT_VERSION,entries,null)

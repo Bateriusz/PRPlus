@@ -7,7 +7,7 @@ class ReportTest(unittest.TestCase):
     def test_every_discovery_including_legacy_and_gaps_without_audio_or_urls(self):
         with sqlite3.connect(":memory:") as db:
             db.executescript("""
-                PRAGMA user_version=5;
+                PRAGMA user_version=6;
                 CREATE TABLE public_lane(station,category,reported);
                 CREATE TABLE public_page(station,category,page,outcome);
                 CREATE TABLE archive_entry(row_id INTEGER PRIMARY KEY,source,kind,source_id,parent_kind,parent_id,media_reference,unavailable_reason);
