@@ -12,10 +12,11 @@ internal fun saveUiScreenshot(name: String) {
 /** Save only the accepted raw compositor frame, not a second screenshot. */
 internal fun saveUiScreenshotIf(name: String, accept: (Bitmap) -> Boolean): Boolean {
     require(name in setOf(
-        "home", "link-preview", "programme-complete", "player", "mini-player",
+        "home", "link-preview", "programme-complete", "selected-programme-source", "player", "mini-player",
         "redesign-home-active", "redesign-catalogue", "redesign-catalogue-restored", "redesign-search-initial", "redesign-search-results",
         "redesign-programme", "redesign-favourites", "redesign-history", "redesign-full-player", "redesign-partial", "redesign-light",
         "artwork-home", "artwork-catalogue", "artwork-mini", "artwork-full", "artwork-dread-full", "artwork-fallback", "artwork-light",
+        "artwork-display-diagnostic", "mini-touch-diagnostic",
     ))
     val instrumentation = InstrumentationRegistry.getInstrumentation()
     val screenshot = checkNotNull(instrumentation.uiAutomation.takeScreenshot())

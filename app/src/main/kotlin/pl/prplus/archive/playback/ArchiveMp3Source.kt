@@ -31,8 +31,13 @@ import java.util.concurrent.atomic.AtomicReference
 internal enum class PlaybackIssue { CONNECTION, TIMEOUT, UNAVAILABLE, UNSUPPORTED, BLOCKED, NO_SEEK, OTHER }
 
 @OptIn(UnstableApi::class)
-internal class Mp3Fault(val issue: PlaybackIssue) : DataSourceException(
-    issue.name,
+internal class Mp3Fault(
+    val issue: PlaybackIssue,
+    httpCode: Int? = null,
+    // Only caller-controlled buckets, never raw headers, redirect targets or URLs.
+    mime: String? = null,
+) : DataSourceException(
+    if (httpCode == null) issue.name else "${issue.name} http=$httpCode mime=$mime",
     when (issue) {
         PlaybackIssue.CONNECTION -> PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED
         PlaybackIssue.TIMEOUT -> PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT
@@ -230,7 +235,14 @@ internal class ArchiveMediaRequests(
         } catch (_: IOException) {
             // The rejected exchange is already cancelled; keep the typed reason.
         }
-        throw Mp3Fault(issue)
+        val declared = response.header("Content-Type")?.substringBefore(';')?.trim()?.lowercase()
+        val bucket = when (declared) {
+            null -> "missing"
+            in mp3Types -> declared
+            "text/html", "application/json" -> declared
+            else -> "other"
+        }
+        throw Mp3Fault(issue, response.code, bucket)
     }
 
     private companion object {

@@ -41,6 +41,18 @@ finish() {
                 else
                     rm -f -- "$root/search-menu-diagnostic.png.part"
                 fi
+                # Fixed-name synthetic frames captured in the failing test, before its Activity closes.
+                local image output
+                for image in artwork-display-diagnostic mini-touch-diagnostic; do
+                    output="$root/$image.png"
+                    if timeout 10s "${adb[@]}" exec-out run-as pl.prplus.archive cat "files/prplus-ui-$image.png" \
+                        > "$output.part" 2>/dev/null &&
+                        python3 ci/android-report.py validate-ui-image "$output.part" >/dev/null 2>&1; then
+                        mv "$output.part" "$output"
+                    else
+                        rm -f -- "$output.part"
+                    fi
+                done
             else
                 echo "Device offline or unreachable; no logcat or screenshot could be retrieved." \
                     >> "$root/device.txt"
@@ -68,6 +80,7 @@ python3 ci/android-report.py prepare "$mode" "$root"
 {
     printf 'event=%s\n' "${GITHUB_EVENT_NAME:-local}"
     printf 'tested_checkout=%s\n' "$(git rev-parse HEAD)"
+    printf 'tested_tree=%s\n' "$(git rev-parse 'HEAD^{tree}')"
     printf 'event_head=%s\n' "${PRPLUS_EVENT_HEAD:-unknown}"
     printf 'event_base=%s\n' "${PRPLUS_EVENT_BASE:-not-a-pr}"
     printf 'runner=%s\n' "${RUNNER_OS:-Linux}"
@@ -176,7 +189,7 @@ timeout --kill-after=20s 12m "${gradle[@]}" \
 phase=ui-evidence
 mkdir -p "$root/ui-screenshots"
 missing=0
-for image in home link-preview programme-complete player mini-player \
+for image in home link-preview programme-complete selected-programme-source player mini-player \
     redesign-home-active redesign-catalogue redesign-catalogue-restored redesign-search-initial redesign-search-results \
     redesign-programme redesign-favourites redesign-history redesign-full-player redesign-partial redesign-light \
     artwork-home artwork-catalogue artwork-mini artwork-full artwork-dread-full artwork-fallback artwork-light; do

@@ -1,5 +1,8 @@
 # Public archive metadata pilot (PRP-4)
 
+Historical adapter/source evidence. For the current Android synchronization path,
+see [foreground sync and coverage](ARCHIVE_SYNC.md) and the [PRP-12 source sample](PRP12-SOURCES.md).
+
 PRPlus can observe metadata published in the ordinary episode pages of Polish
 Radio. This is **not a broadcaster-supported API, an exhaustive inventory,
 or a public-release decision**. No playback or automatic synchronization is

@@ -20,6 +20,7 @@ internal data class ArchiveRow(
     val station: String? = null,
     val programme: String? = null,
     val hasMp3: Boolean = false,
+    val canCheckDetail: Boolean = false,
 ) {
     val key get() = entry.key
     val artworkProgramme: ArchiveId? get() = when (val value = entry) {
@@ -38,7 +39,7 @@ internal data class ArchiveLinkPreview(
 internal data class ArchiveImport(val status: IndexStatus, val target: EntryKey?)
 
 internal data class ProgrammeImportInfo(val link: String, val status: IndexStatus, val indexedEpisodes: Long) {
-    val complete: Boolean get() = status.committedPages > 0 && status.checkpoint == null && status.failure == null
+    val complete: Boolean get() = status.committedPages > 0 && status.checkpoint == null && status.failure == null && status.skippedListings == 0L
 }
 
 internal interface ArchiveBrowserData : Closeable {
@@ -50,6 +51,7 @@ internal interface ArchiveBrowserData : Closeable {
     fun preview(raw: String): ArchiveLinkPreview?
     suspend fun refresh(restart: Boolean): IndexStatus
     suspend fun import(preview: ArchiveLinkPreview, restart: Boolean): ArchiveImport
+    suspend fun refreshEpisode(episode: Episode): ArchiveImport? = null
     suspend fun importStatus(preview: ArchiveLinkPreview): IndexStatus? = null
     suspend fun programmeImport(programme: ArchiveRow): ProgrammeImportInfo? = null
     override fun close() = Unit
@@ -62,7 +64,7 @@ internal class LocalArchiveBrowserData(
     constructor(context: Context) : this(openAppArchive(context), PublicRadioArchive())
     override val namespace = PublicRadioArchive.NAMESPACE
 
-    override suspend fun status(): IndexStatus = repository.status(namespace)
+    override suspend fun status(): IndexStatus = public.catalogueStatus(repository)
 
     override suspend fun rows(kind: EntryKind, parent: EntryKey?, limit: Int, offset: Int): List<ArchiveRow> =
         decorate(repository.entries(namespace, kind, parent, limit, offset))
@@ -80,21 +82,30 @@ internal class LocalArchiveBrowserData(
 
     override suspend fun import(preview: ArchiveLinkPreview, restart: Boolean): ArchiveImport {
         val link = requireNotNull(public.previewLink(preview.url))
-        val receipt = public.importForNavigation(repository, link, maxPages = 1, restart = restart)
+        val receipt = if (link.episodePath == null) public.refreshProgramme(repository, link, restart)
+        else public.importForNavigation(repository, link, maxPages = 1, restart = restart)
         return ArchiveImport(receipt.status, receipt.committed)
     }
 
+    override suspend fun refreshEpisode(episode: Episode): ArchiveImport? =
+        public.refreshEpisode(repository, episode)?.let { ArchiveImport(it.status, it.committed) }
+
     override suspend fun importStatus(preview: ArchiveLinkPreview): IndexStatus? =
-        public.previewLink(preview.url)?.let { public.importStatus(repository, it) }
+        public.previewLink(preview.url)?.let {
+            if (it.episodePath == null) public.programmeStatus(repository, it) else public.importStatus(repository, it)
+        }
 
     override suspend fun programmeImport(programme: ArchiveRow): ProgrammeImportInfo? {
         val entry = programme.entry as? Programme ?: return null
-        val path = repository.programmeImportPath(entry.id) ?: return null
-        if (!path.startsWith('/')) return null
-        val link = public.previewLink("https://www.polskieradio.pl$path") ?: return null
-        if (link.programme.programmeId(link.station) != entry.id) return null
-        val observed = public.importStatus(repository, link)
-        if (observed.committedPages == 0L && observed.failure == null) return null
+        // A newly published directory route supersedes an older direct import. Prefer the current
+        // admitted route, falling back to the confirmed v4 route or the route actually observed
+        // in the directory. Never synthesize paths from names or category numbers.
+        val link = sequenceOf(repository.publicProgrammePath(entry.id), repository.programmeImportPath(entry.id), entry.provenance?.catalogueRef)
+            .filterNotNull().filter { it.startsWith('/') }
+            .mapNotNull { public.previewLink("https://www.polskieradio.pl$it") }
+            .firstOrNull { it.episodePath == null && it.programme.programmeId(it.station) == entry.id }
+            ?: return null
+        val observed = public.programmeStatus(repository, link)
         return ProgrammeImportInfo(link.asPreview().url, observed, repository.programmeEpisodeCount(entry.id))
     }
 
@@ -111,7 +122,10 @@ internal class LocalArchiveBrowserData(
             val station = (programme ?: it as? Programme)?.station?.let { id ->
                 entry(EntryKey(EntryKind.STATION, id))?.title
             }
-            ArchiveRow(it, station, programme?.title, it is Episode && PublicRadioArchive.resolveMp3(it) != null)
+            val detailPath = it.provenance?.catalogueRef?.takeIf { ref -> it is Episode && ref.startsWith('/') }
+            val link = detailPath?.let { path -> public.previewLink("https://www.polskieradio.pl$path") }
+            val confirmedDetail = it is Episode && link?.episodePath != null && link.programme.programmeId(link.station) == it.programme
+            ArchiveRow(it, station, programme?.title, it is Episode && PublicRadioArchive.resolveMp3(it) != null, confirmedDetail)
         }
     }
 

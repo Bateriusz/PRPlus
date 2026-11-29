@@ -99,7 +99,7 @@ class PublicRadioArchiveTest {
         """.replace("\n", "").trim()
         val html = episodePage(archived, 901, "Archiwum", 1, listOf(row(1, "nieznana", evilOriginSounds)))
         val e = PublicCatalogueHtml.episodes(html, station, p, 1).episodes.single()
-        assertEquals(ArchiveMedia.Unknown, e.media)
+        assertEquals(ArchiveMedia.Unavailable(Unavailability.UNSUPPORTED_LOCATOR), e.media)
         assertNull(e.broadcastTime)
         assertNull(e.durationSeconds)
         assertNull(PublicRadioArchive.resolveMp3(e))

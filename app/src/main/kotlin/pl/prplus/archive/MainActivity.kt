@@ -118,7 +118,7 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         playback.disconnect()
         super.onStop()
-        if (!isChangingConfigurations) browser.pauseNetworkWork()
+        browser.pauseNetworkWork()
     }
 
     private fun handleIntent(intent: Intent?) {

@@ -96,6 +96,7 @@ internal data class ArchiveBrowserState(
     val preview: ArchiveLinkPreview? = null,
     val linkError: Boolean = false,
     val importError: Boolean = false,
+    val checkedEpisode: EntryKey? = null,
     val importStatus: IndexStatus? = null,
     val continuationLink: String? = null,
     val activeImportRoute: ArchiveRoute? = null,
@@ -143,6 +144,12 @@ internal class ArchiveBrowserModel(
     private var homeLibraryJob: Job? = null
     private var homeEpisodes: List<ArchiveRow>? = null
     private var workJob: Job? = null
+
+    // Ephemeral consent only. Recreating the ViewModel never starts a network session.
+    private data class PriorityProgramme(
+        val route: ArchiveRoute, val preview: ArchiveLinkPreview, var restart: Boolean,
+    )
+    private var priority: PriorityProgramme? = null
 
     init {
         reload()
@@ -260,7 +267,25 @@ internal class ArchiveBrowserModel(
     }
 
     fun continueImport() {
-        _state.value.continuationLink?.let(::openLink)
+        val current = _state.value
+        val info = current.programmeImport ?: return
+        if (current.route.kind != ArchiveScreenKind.PROGRAMME || current.work == ArchiveWork.IMPORT) return
+        val preview = data.preview(info.link)?.takeUnless { it.isEpisode } ?: return
+        val retryGaps = info.status.checkpoint == null && info.status.skippedListings > 0
+        val selection = PriorityProgramme(current.route, preview, info.complete || retryGaps || info.status.failure.requiresRestart())
+        if (current.work == ArchiveWork.DISCOVERY) {
+            // The running session picks this up after at most its single in-flight request.
+            priority = selection
+            _state.update { it.copy(activeImportRoute = current.route, importError = false) }
+        } else {
+            beginWork(ArchiveWork.IMPORT) {
+                _state.update { it.copy(activeImportRoute = current.route) }
+                while (true) {
+                    val status = fetchSelected(selection)
+                    if (status.failure != null || status.checkpoint == null) break
+                }
+            }
+        }
     }
 
     private fun movePage(delta: Int) {
@@ -274,15 +299,92 @@ internal class ArchiveBrowserModel(
     fun retryLoad() = reload()
 
     fun discover() {
-        val reset = _state.value.status?.failure.requiresRestart()
+        val previous = _state.value.status
+        val reset = previous?.failure.requiresRestart() || previous?.let {
+            it.checkpoint == null && (it.committedPages > 0 || it.skippedListings > 0)
+        } == true
         beginWork(ArchiveWork.DISCOVERY) {
-            for (i in 0 until REQUEST_BATCH) {
-                val status = data.refresh(restart = i == 0 && reset)
-                _state.update { it.copy(status = status, progress = i + 1) }
-                if (status.failure != null || status.checkpoint == null) break
-            }
+            var requests = 0
+            var globalSteps = 0
+            var ordinaryFinished = false
+            var selectedSteps = 0
+            var previousSelection: PriorityProgramme? = null
+            do {
+                val selection = priority
+                if (previousSelection !== selection) selectedSteps = 0
+                previousSelection = selection
+                if (selection != null && (ordinaryFinished || selectedSteps < PRIORITY_QUANTUM)) {
+                    val status = fetchSelected(selection)
+                    if (status.failure != null || status.checkpoint == null) {
+                        if (priority === selection) priority = null
+                        selectedSteps = 0
+                    } else selectedSteps++
+                    // Quota and connectivity failures apply to the entire source.
+                    if (status.failure in setOf(SourceFailure.OFFLINE, SourceFailure.RATE_LIMITED,
+                            SourceFailure.NOT_AUTHORIZED, SourceFailure.TIMEOUT, SourceFailure.TEMPORARILY_UNAVAILABLE) ||
+                        status.retryNotBefore != null
+                    ) {
+                        _state.update { it.copy(status = it.status?.copy(failure=status.failure, retryNotBefore=status.retryNotBefore)) }
+                        break
+                    }
+                } else {
+                    val status = data.refresh(restart = globalSteps == 0 && reset)
+                    globalSteps++
+                    selectedSteps = 0
+                    _state.update { it.copy(status = status) }
+                    if (status.failure != null) break
+                    ordinaryFinished = status.checkpoint == null
+                }
+                requests++
+                _state.update { it.copy(progress = requests) }
+                // Keep local search/station lists navigable while indexing. A functional
+                // page remains on screen; updating it does not navigate or fetch.
+                if (requests == 1 || requests % REQUEST_BATCH == 0) reload()
+                // Each page is independently committed. Continue the next short batch
+                // without requiring another tap; yield to input, lifecycle and pause.
+                if (requests % REQUEST_BATCH == 0 && (!ordinaryFinished || priority != null)) delay(250)
+            } while (!ordinaryFinished || priority != null)
             reload()
         }
+    }
+
+    fun checkEpisode() {
+        val row = _state.value.detail ?: return
+        val episode = row.entry as? Episode ?: return
+        if (row.hasMp3 || !row.canCheckDetail || _state.value.route != ArchiveRoute.from(episode.key)) return
+        beginWork(ArchiveWork.IMPORT) {
+            _state.update { it.copy(activeImportRoute = ArchiveRoute.from(episode.key), checkedEpisode = null,
+                importStatus = null) }
+            val receipt = try {
+                data.refreshEpisode(episode)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null
+            }
+            _state.update { it.copy(
+                importStatus = receipt?.status, importError = receipt == null || receipt.target != episode.key || receipt.status.failure != null,
+                checkedEpisode = episode.key,
+            ) }
+            reload()
+        }
+    }
+
+    private suspend fun fetchSelected(selection: PriorityProgramme): IndexStatus {
+        val receipt = data.import(selection.preview, restart = selection.restart)
+        selection.restart = false
+        val status = receipt.status
+        _state.update {
+            if (it.activeImportRoute != selection.route) it
+            else it.copy(
+                importStatus = status,
+                importError = status.failure != null,
+                progress = if (it.work == ArchiveWork.IMPORT) status.committedPages.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+                else it.progress,
+            )
+        }
+        reload()
+        return status
     }
 
     fun confirmImport() {
@@ -325,6 +427,7 @@ internal class ArchiveBrowserModel(
     }
 
     fun pauseNetworkWork() {
+        priority = null
         workJob?.cancel()
         workJob = null
         _state.update { it.copy(work = null, progress = 0) }
@@ -353,6 +456,7 @@ internal class ArchiveBrowserModel(
             } finally {
                 // A cancelled coroutine must not clear the state of a new user action.
                 if (workJob === coroutineContext[Job]) {
+                    priority = null
                     _state.update { it.copy(work = null) }
                 }
             }
@@ -544,7 +648,8 @@ internal class ArchiveBrowserModel(
     }
 
     companion object {
-        const val REQUEST_BATCH = 8
+        private const val REQUEST_BATCH = 8
+        private const val PRIORITY_QUANTUM = 3
         const val SEARCH_LIMIT = 50
         private const val MAX_PROGRAMME_PAGES = MAX_REPORTED_EPISODES / EPISODES_PER_PAGE
         private const val BROWSE_PAGE = 24

@@ -2,6 +2,7 @@
 """Stage only Android CI evidence and reject a successful gate with no real tests."""
 
 from pathlib import Path
+import hashlib
 import shutil
 import struct
 import sys
@@ -9,7 +10,7 @@ import tempfile
 import xml.etree.ElementTree as ET
 import zlib
 
-UI_IMAGES = ("home.png", "link-preview.png", "programme-complete.png", "player.png", "mini-player.png")
+UI_IMAGES = ("home.png", "link-preview.png", "programme-complete.png", "selected-programme-source.png", "player.png", "mini-player.png")
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 
 
@@ -135,6 +136,13 @@ def main():
         copy_reports(reports / "tests/testDebugUnitTest", evidence / "junit-html", html_suffixes)
         copy_reports(reports, evidence / "lint", {".xml", ".html", ".txt"}, "lint-results-debug.*")
         copy_reports(build / "outputs/apk/debug", evidence / "apk", {".apk"})
+        apk = evidence / "apk" / "app-debug.apk"
+        if apk.is_file():
+            with apk.open("rb") as stream:
+                digest = hashlib.sha256()
+                for block in iter(lambda: stream.read(1024 * 1024), b""):
+                    digest.update(block)
+            apk.with_suffix(".apk.sha256").write_text(f"{digest.hexdigest()}  {apk.name}\n", encoding="ascii")
     elif mode == "instrumentation" and phase in {"gradle-instrumentation", "ui-evidence", "finished"}:
         copy_reports(build / "outputs/androidTest-results/connected/debug", xml, {".xml"})
         copy_reports(reports / "androidTests/connected/debug", evidence / "junit-html", html_suffixes)

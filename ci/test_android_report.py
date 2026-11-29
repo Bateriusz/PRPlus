@@ -1,6 +1,7 @@
 """Local, deterministic checks of the CI evidence gate (no SDK or network)."""
 
 from pathlib import Path
+import hashlib
 import struct
 import subprocess
 import sys
@@ -34,6 +35,16 @@ class EvidenceGate(unittest.TestCase):
             f'<testsuite><testcase name="smoke" classname="{klass}">{body}</testcase></testsuite>',
             encoding="utf-8",
         )
+
+    def test_staged_debug_apk_has_reproducible_sha256(self):
+        apk = self.repo / "app/build/outputs/apk/debug/app-debug.apk"
+        apk.parent.mkdir(parents=True)
+        payload = b"synthetic apk fixture"
+        apk.write_bytes(payload)
+        subprocess.run([sys.executable, str(SCRIPT), "build", str(self.evidence), "finished", "1"],
+                       cwd=self.repo, capture_output=True, check=False)
+        self.assertEqual((self.evidence / "apk/app-debug.apk.sha256").read_text(),
+                         f"{hashlib.sha256(payload).hexdigest()}  app-debug.apk\n")
 
     def test_actual_case_can_pass(self):
         self.xml_case()
@@ -88,7 +99,7 @@ class EvidenceGate(unittest.TestCase):
         self.assertTrue((self.evidence / "junit-xml/TEST-device.xml").is_file())
         self.assertNotIn("failed_test=", result.stdout)
 
-    def test_success_requires_three_valid_png_containers(self):
+    def test_success_requires_each_ui_image_including_the_one_tap_result(self):
         self.xml_case()
         directory = self.evidence / "ui-screenshots"
         directory.mkdir()
@@ -102,6 +113,12 @@ class EvidenceGate(unittest.TestCase):
                chunk(b"IDAT", zlib.compress(b"\x00\x00\x00\x00")) + chunk(b"IEND", b""))
         for name in ("home.png", "link-preview.png", "programme-complete.png", "player.png", "mini-player.png"):
             (directory / name).write_bytes(png)
+        # The other valid frames cannot substitute for the selected-programme result.
+        self.assertNotEqual(self.report(0, "finished").returncode, 0)
+        selected = directory / "selected-programme-source.png"
+        selected.write_bytes(png[:-1])
+        self.assertNotEqual(self.report(0, "finished").returncode, 0)
+        selected.write_bytes(png)
         self.assertEqual(self.report(0, "finished").returncode, 0)
         (directory / "home.png").write_bytes(png[:-1])
         self.assertNotEqual(self.report(0, "finished").returncode, 0)
