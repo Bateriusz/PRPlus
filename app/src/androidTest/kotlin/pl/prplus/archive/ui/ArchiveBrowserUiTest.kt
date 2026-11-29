@@ -364,6 +364,37 @@ class ArchiveBrowserUiTest {
     }
 
     @Test
+    fun fastDirectoryRetrySignalsEpisodeHandoffEvenWithoutAnIntermediateComposeFrame() {
+        val base = Fixture()
+        val recovered = CompletableDeferred<Unit>()
+        var episodePending = false
+        val data = object : ArchiveBrowserData by base {
+            override suspend fun refreshDirectory(newAttempt: Boolean) =
+                DirectoryObservation(base.status(), 0, 1, 1, 0, 1)
+            override suspend fun prepareEpisodeGaps() { episodePending = true }
+            override suspend fun hasEpisodeWork() = episodePending
+            override suspend fun refreshEpisodes(): IndexStatus {
+                episodePending = false
+                recovered.complete(Unit)
+                return base.status()
+            }
+        }
+        val browser = ArchiveBrowserModel(data)
+        try {
+            ui.setContent { PRPlusTheme { ArchiveBrowserScreen(browser) } }
+            ui.runOnIdle { browser.armStartup(true); browser.foregroundStarted() }
+            ui.waitUntil(8_000) {
+                val state = browser.state.value
+                state.startup == null && state.contentReady && state.startupRecovery &&
+                    !state.episodeHandoffPending && state.work == null
+            }
+            assertTrue(!recovered.isCompleted)
+            ui.runOnIdle { browser.discover() } // Fixture commits both short directory operations without suspension.
+            ui.waitUntil(8_000) { recovered.isCompleted }
+        } finally { ui.runOnIdle { browser.viewModelScope.cancel() } }
+    }
+
+    @Test
     fun startupBudgetCancelsAnUnresponsiveDirectoryAndShowsLocalFallback() {
         val base=Fixture()
         val sourceStarted=CompletableDeferred<Unit>()

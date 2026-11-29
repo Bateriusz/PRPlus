@@ -100,6 +100,7 @@ internal data class ArchiveBrowserState(
     val work: ArchiveWork? = null,
     val startup: StartupCatalogue? = null,
     val startupRecovery: Boolean = false,
+    val episodeHandoffPending: Boolean = false,
     val discoveryPaused: Boolean = false,
     val progress: Int = 0,
     val importText: String = "",
@@ -166,7 +167,9 @@ internal class ArchiveBrowserModel(
     private var inForeground = false
     private var startupClock: kotlin.time.TimeMark? = null
     private var directoryPreparation: Deferred<Unit>? = null
-    private var autoEpisodesPending = false
+    private var autoEpisodesPending: Boolean
+        get() = _state.value.episodeHandoffPending
+        set(pending) { _state.update { it.copy(episodeHandoffPending = pending) } }
     private var autoEpisodesRunning = false
 
     /** Only the Activity's ordinary launch path may arm this, before composing the screen. */

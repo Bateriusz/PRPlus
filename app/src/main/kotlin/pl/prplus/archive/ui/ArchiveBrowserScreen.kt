@@ -98,7 +98,9 @@ internal fun ArchiveBrowserScreen(
         ArchiveStartupScreen(startup, model::pauseNetworkWork)
         return
     }
-    LaunchedEffect(state.contentReady, state.work, state.route) { model.browseUiVisible() }
+    // A fast retry can enter and leave its work state between Compose frames.
+    // Observe the handoff itself, not only the transient work/idle transition.
+    LaunchedEffect(state.episodeHandoffPending, state.contentReady, state.work, state.route) { model.browseUiVisible() }
     val holder = rememberSaveableStateHolder()
     val recentScrollKeys = rememberSaveable { arrayListOf<String>() }
     val player = playback?.state?.collectAsState()?.value ?: ArchivePlayerState()
