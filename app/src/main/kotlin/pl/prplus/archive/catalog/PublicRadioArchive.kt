@@ -297,14 +297,15 @@ class PublicRadioArchive private constructor(
         val next = if (cursor.page * EPISODES_PER_PAGE < listing.reportedTotal) {
             cursor.copy(page = cursor.page + 1, reportedTotal = listing.reportedTotal)
         } else nextProgramme
-        return page(
-            // Programme metadata from each directory was previously committed. A known historical
-            // link omitted by the directory is given a title only from its own published listing.
-            entries = if (programme.title == null && cursor.page == 1) {
-                listOf(checkNotNull(programme.copy(title = listing.showName, artworkRef = listing.artworkRef ?: programme.artworkRef).entry(station))) + listing.episodes
-            } else listing.episodes,
-            cursor = next,
-        )
+        // The directory may supply a title (including a historical supplement) but no cover.
+        // Enrich from the already-fetched first page; a missing image is not a withdrawal.
+        val enriched = if (cursor.page == 1) {
+            programme.copy(
+                title = programme.title ?: listing.showName,
+                artworkRef = listing.artworkRef ?: programme.artworkRef,
+            ).takeIf { it != programme }?.entry(station)
+        } else null
+        return page(if (enriched == null) listing.episodes else listOf(enriched) + listing.episodes, next)
     }
 
     private fun confirmSameTotal(expected: Int?, actual: Int) {

@@ -45,6 +45,52 @@ class PublicLedgerTest {
         return document(path,"""{"antenna":"$station","categoryId":$id,"total":$total,"showName":"Programme $id","showEpisodes":[$rows]}""")
     }
 
+    @Test fun observationalSyncEnrichesKnownProgrammeTitlesFromTheirFirstPages() = runBlocking {
+        val name = "observational-covers-${UUID.randomUUID()}.db"
+        val historical = path("trojka", 9101)
+        val listed = path("trojka", 42)
+        val station = PublicStationDirectory("trojka", "Trójka", listOf(historical), mapOf(9101 to "Wiernik"))
+        val images = mapOf(9101 to "https://static.prsa.pl/00000000-0000-4000-8000-000000000001.file",
+            42 to "https://static.prsa.pl/00000000-0000-4000-8000-000000000002.file")
+        val calls = mutableListOf<String>()
+        var publishCovers = true
+        val source = PublicRadioArchive.withTransport(PublicCatalogueTransport { url, _ ->
+            calls += url
+            if (url == station.path) document(url,
+                """{"station":"trojka","data":[{"categoryId":42,"name":"Listed","hosts":[{"name":"Jan","surname":"Test"}]}]}""",
+                """<a href="$listed">Listed</a>""")
+            else {
+                val id = when (url) { historical -> 9101; listed -> 42; else -> error("Unexpected request: $url") }
+                val image = if (publishCovers) """"image":"${images.getValue(id)}",""" else ""
+                document(url, """{${image}"antenna":"trojka","categoryId":$id,"total":1,"showName":"Programme $id","showEpisodes":[{"articleId":1,"title":"Episode","sounds":[]}]}""")
+            }
+        }, listOf(station), clock)
+        try {
+            ArchiveRepository(context, name, clock).use { repo ->
+                suspend fun programme(id: Int) = repo.entry(EntryKey(EntryKind.PROGRAMME,
+                    ArchiveId(PublicRadioArchive.NAMESPACE, "trojka:$id"))) as Programme
+                assertNull(repo.synchronize(source, RefreshMode.OBSERVATIONAL, maxPages = 1).failure)
+                assertEquals(listOf(station.path), calls)
+                assertEquals("Wiernik", programme(9101).title)
+                assertEquals(listOf("Jan Test"), programme(42).presenters)
+                assertTrue(images.keys.all { programme(it).provenance?.artworkRef == null })
+
+                // Exercise the public fetch cursor via synchronize, not the separate planner API.
+                for (restart in listOf(false, true)) {
+                    publishCovers = !restart // a later refresh without cover metadata must not erase it
+                    assertNull(repo.synchronize(source, RefreshMode.OBSERVATIONAL, restart = restart).failure)
+                    for ((id, image) in images) {
+                        val row = programme(id)
+                        assertEquals(requireNotNull(PublicArtwork.reference(image)), row.provenance?.artworkRef)
+                        assertEquals(1L, repo.programmeEpisodeCount(row.id))
+                    }
+                    assertEquals(listOf("Jan Test"), programme(42).presenters)
+                }
+                assertEquals(listOf(station.path, historical, listed, station.path, historical, listed), calls)
+            }
+        } finally { context.deleteDatabase(name) }
+    }
+
     @Test fun upgradesExistingProgrammeArtworkWithoutDuplicatingEpisodesOrRefetchingTail() = runBlocking {
         val name = "artwork-upgrade-${UUID.randomUUID()}.db"
         val station = PublicStationDirectory("trojka", "Trójka")
