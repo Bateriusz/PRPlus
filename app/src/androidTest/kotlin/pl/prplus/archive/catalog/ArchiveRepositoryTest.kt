@@ -549,7 +549,7 @@ class ArchiveRepositoryTest {
                 }
                 ArchiveDatabase(context, name).use { upgraded ->
                     val database = upgraded.readableDatabase
-                    assertEquals(4, database.version)
+                    assertEquals(5, database.version)
                     for ((kind, parent, index) in conditions) {
                         val (sql, args) = browseStatement(namespace, kind, parent, 8, 0)
                         val plan = database.rawQuery("EXPLAIN QUERY PLAN $sql", args).use { cursor ->

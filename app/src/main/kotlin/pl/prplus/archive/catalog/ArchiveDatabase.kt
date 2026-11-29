@@ -140,6 +140,7 @@ internal class ArchiveDatabase(context: Context, name: String?) :
         if (oldVersion < 3) createProgrammeImports(db)
         if (oldVersion < 4) createBrowseIndexes(db)
         PublicLedger.create(db)
+        if (oldVersion == 4) PublicLedger.migrateDirectImports(db)
     }
 
     private fun createBrowseIndexes(db: SQLiteDatabase) {
@@ -215,9 +216,9 @@ internal class ArchiveDatabase(context: Context, name: String?) :
             // A persisted quota/transport cooldown gates every mode, including an explicit restart.
             if (state.retryAt?.isAfter(now) == true) return@transaction state
             if (mode == RefreshMode.OBSERVATIONAL) {
-                db.latestObservationField(namespace, "CASE WHEN failure='RATE_LIMITED' THEN retry_at END")
-                    ?.takeIf { it.isAfter(now) }
-                    ?.let { return@transaction state.copy(failure = SourceFailure.RATE_LIMITED, retryAt = it) }
+                db.observationGate(namespace, now)?.let { (failure, retry) ->
+                    return@transaction state.copy(failure = failure, retryAt = retry)
+                }
             }
             if (state.mode != null && !restart) {
                 require(state.mode == mode) { "Resume the same refresh mode or explicitly restart" }
@@ -245,10 +246,11 @@ internal class ArchiveDatabase(context: Context, name: String?) :
             ).also { db.writeState(it) }
         }
 
-    fun reject(expected: SyncState, failure: SourceFailure, retryAt: Instant? = null) {
+    fun reject(expected: SyncState, failure: SourceFailure, retryAt: Instant? = null, deferred: PublicPageReceipt? = null, now: Instant? = null) {
         transaction { db ->
             if (db.syncState(expected.namespace, expected.checkpointScope) == expected) {
                 db.writeState(expected.copy(failure = failure, retryAt = retryAt))
+                if (deferred != null && now != null) PublicLedger.commit(db, deferred, now)
             }
         }
     }
@@ -301,9 +303,27 @@ internal class ArchiveDatabase(context: Context, name: String?) :
                             is Programme -> entry.copy(
                                 presenters = entry.presenters.ifEmpty { (prior?.second as? Programme)?.presenters.orEmpty() },
                             )
-                            is Episode -> entry.copy(
-                                durationSeconds = entry.durationSeconds ?: (prior?.second as? Episode)?.durationSeconds,
-                            )
+                            is Episode -> {
+                                val old = prior?.second as? Episode
+                                // A listing can omit a locator supplied by the exact verified article
+                                // detail. Only preserve it for that same admitted detail path; a
+                                // changed detail URL or explicit withdrawal always wins; an inconclusive listing
+                                // never supersedes the exact publisher detail it still designates.
+                                val priorPath = old?.provenance?.catalogueRef
+                                val exactDetailId = priorPath?.let { EPISODE_LINK.matchEntire(it)?.groupValues?.get(2) }
+                                val ref = old?.media as? ArchiveMedia.Reference
+                                val incoming = entry.provenance?.catalogueRef
+                                val sameArticle = incoming == priorPath || incoming == "article:${entry.id.sourceKey.substringAfterLast(':')}"
+                                val keepDetail = publicReceipt != null && exactDetailId != null && sameArticle &&
+                                    ref?.locator == "mp3:$exactDetailId" && entry.programme == old?.programme &&
+                                    (entry.media == ArchiveMedia.Unknown || (incoming == priorPath &&
+                                        entry.media == ArchiveMedia.Unavailable(Unavailability.UNSUPPORTED_LOCATOR)))
+                                entry.copy(
+                                    durationSeconds = entry.durationSeconds ?: old?.durationSeconds,
+                                    media = if (keepDetail) checkNotNull(ref) else entry.media,
+                                    provenance = if (keepDetail) old?.provenance else entry.provenance,
+                                )
+                            }
                             else -> entry
                         }
                         if (prior?.second != observed) {
@@ -405,10 +425,25 @@ internal class ArchiveDatabase(context: Context, name: String?) :
     internal fun choosePublicWork(directories: List<PublicStationDirectory>, selected: PublicCatalogueLink?, retryGaps: Boolean): PublicTicket? =
         transaction { PublicLedger.choose(it, directories, selected, retryGaps) }
 
-    internal fun publicStatus(selected: PublicCatalogueLink?): IndexStatus =
+    internal fun publicProgrammePath(id: ArchiveId): String? {
+        if (id.namespace != PublicRadioArchive.NAMESPACE) return null
+        val parts = id.sourceKey.split(':',limit=2)
+        val category = parts.getOrNull(1)?.toIntOrNull()?.takeIf { it>0 } ?: return null
+        return readableDatabase.rawQuery("SELECT path FROM public_lane WHERE station=? AND category=?",
+            arrayOf(parts.first(),category.toString())).use { if (it.moveToFirst()) it.getString(0) else null }
+    }
+
+    internal fun publicStatus(selected: PublicCatalogueLink?, now: Instant): IndexStatus =
         transaction { db ->
             val base = status(PublicRadioArchive.NAMESPACE)
-            PublicLedger.status(db, base, selected)
+            val status = PublicLedger.status(db, base, selected)
+            val planner = db.syncState(base.namespace, PublicRadioArchive.PLANNER_SCOPE)
+            val gate = db.observationGate(base.namespace, now)
+            when {
+                gate != null -> status.copy(failure=gate.first,retryNotBefore=gate.second)
+                planner.failure in setOf(SourceFailure.OFFLINE,SourceFailure.NOT_AUTHORIZED) -> status.copy(failure=planner.failure)
+                else -> status
+            }
         }
 
     fun status(namespace: ArchiveNamespace, checkpointScope: String? = null): IndexStatus {
@@ -509,6 +544,16 @@ internal class ArchiveDatabase(context: Context, name: String?) :
             mode = null, revision = null, cursor = null,
             completeRevision = null, completeAt = null, failure = SourceFailure.REVISION_CHANGED,
         ))
+    }
+
+    private fun SQLiteDatabase.observationGate(namespace: ArchiveNamespace, now: Instant): Pair<SourceFailure, Instant>? {
+        val prefix = "${namespace.value}\u001f"
+        return rawQuery("""SELECT failure,retry_at FROM archive_sync WHERE
+            (source=? OR substr(source,1,length(?))=?) AND retry_at>? AND
+            failure IN ('RATE_LIMITED','TEMPORARILY_UNAVAILABLE','TIMEOUT')
+            ORDER BY retry_at DESC LIMIT 1""", arrayOf(namespace.value,prefix,prefix,now.toEpochMilli().toString())).use {
+            if (it.moveToFirst()) SourceFailure.valueOf(it.getString(0)) to Instant.ofEpochMilli(it.getLong(1)) else null
+        }
     }
 
     private fun SQLiteDatabase.latestObservationField(namespace: ArchiveNamespace, expression: String): Instant? {

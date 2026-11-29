@@ -97,9 +97,10 @@ internal class LocalArchiveBrowserData(
 
     override suspend fun programmeImport(programme: ArchiveRow): ProgrammeImportInfo? {
         val entry = programme.entry as? Programme ?: return null
-        // Prefer a previously confirmed alias, otherwise use the route actually observed
+        // A newly published directory route supersedes an older direct import. Prefer the current
+        // admitted route, falling back to the confirmed v4 route or the route actually observed
         // in the directory. Never synthesize paths from names or category numbers.
-        val link = sequenceOf(repository.programmeImportPath(entry.id), entry.provenance?.catalogueRef)
+        val link = sequenceOf(repository.publicProgrammePath(entry.id), repository.programmeImportPath(entry.id), entry.provenance?.catalogueRef)
             .filterNotNull().filter { it.startsWith('/') }
             .mapNotNull { public.previewLink("https://www.polskieradio.pl$it") }
             .firstOrNull { it.episodePath == null && it.programme.programmeId(it.station) == entry.id }

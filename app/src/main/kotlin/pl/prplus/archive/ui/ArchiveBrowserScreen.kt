@@ -64,6 +64,8 @@ import pl.prplus.archive.R
 import pl.prplus.archive.catalog.EntryKind
 import pl.prplus.archive.catalog.Episode
 import pl.prplus.archive.catalog.IndexCoverage
+import pl.prplus.archive.catalog.ArchiveMedia
+import pl.prplus.archive.catalog.Unavailability
 import pl.prplus.archive.catalog.IndexStatus
 import pl.prplus.archive.catalog.Programme
 import pl.prplus.archive.catalog.SourceFailure
@@ -350,7 +352,7 @@ internal fun ArchiveBrowserScreen(
                                         modifier = Modifier.heightIn(min = 48.dp).testTag("episode-check-source")) {
                                         Text(stringResource(R.string.archive_check_detail))
                                     }
-                                    if (state.checkedEpisode == row.key) {
+                                    if (state.checkedEpisode == row.key && state.work == null) {
                                         if (state.importError) {
                                             SourceError(state.importStatus)
                                             if (state.importStatus?.failure == null) Text(stringResource(R.string.archive_work_error))
@@ -412,7 +414,7 @@ internal fun ArchiveBrowserScreen(
                                     SourceError(state.importStatus)
                                     Text(stringResource(R.string.archive_import_partial_failed), color = MaterialTheme.colorScheme.error)
                                 }
-                                state.programmeImport?.takeUnless { it.complete }?.let { info ->
+                                state.programmeImport?.let { info ->
                                     val runningHere = state.work != null && state.activeImportRoute == state.route &&
                                         !state.importError && state.importStatus?.checkpoint != null
                                     FilledTonalButton(
@@ -420,8 +422,11 @@ internal fun ArchiveBrowserScreen(
                                         Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("programme-fetch"),
                                         enabled = state.work != ArchiveWork.IMPORT && !runningHere,
                                     ) {
-                                        Text(stringResource(if (info.status.committedPages == 0L)
-                                            R.string.archive_fetch_programme else R.string.archive_continue_programme))
+                                        Text(stringResource(when {
+                                            info.complete -> R.string.archive_refresh_programme
+                                            info.status.committedPages == 0L -> R.string.archive_fetch_programme
+                                            else -> R.string.archive_continue_programme
+                                        }))
                                     }
                                 }
                             }
@@ -633,6 +638,14 @@ private fun EmptyList(state: ArchiveBrowserState) {
     }
 }
 
+@StringRes
+private fun ArchiveRow.mediaLabel(): Int = when {
+    hasMp3 -> R.string.archive_mp3
+    ((entry as? Episode)?.media as? ArchiveMedia.Unavailable)?.reason == Unavailability.UNSUPPORTED_LOCATOR ->
+        R.string.archive_unsupported_locator
+    else -> R.string.archive_no_mp3
+}
+
 @Composable
 private fun CatalogueRow(row: ArchiveRow, model: ArchiveBrowserModel) {
     Card(
@@ -649,7 +662,7 @@ private fun CatalogueRow(row: ArchiveRow, model: ArchiveBrowserModel) {
                     row.programme?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
                     Text(row.entry.broadcastTime?.local?.let(::formatLocal) ?: stringResource(R.string.archive_date_unknown),
                         style = MaterialTheme.typography.bodySmall)
-                    Text(stringResource(if (row.hasMp3) R.string.archive_mp3 else R.string.archive_no_mp3), style = MaterialTheme.typography.bodySmall)
+                    Text(stringResource(row.mediaLabel()), style = MaterialTheme.typography.bodySmall)
                 }
             }
         }
@@ -674,7 +687,7 @@ private fun EpisodeDetail(
     episode.durationSeconds?.let { Text(stringResource(R.string.archive_duration, formatDuration(it))) }
     val presenters = episode.presenters
     if (presenters.isNotEmpty()) Text(stringResource(R.string.archive_presenters, presenters.joinToString(", ")))
-    Text(stringResource(if (row.hasMp3) R.string.archive_mp3 else R.string.archive_no_mp3))
+    Text(stringResource(row.mediaLabel()))
     if (row.hasMp3) {
         val active = player.episodeId == episode.id.sourceKey
         Button(

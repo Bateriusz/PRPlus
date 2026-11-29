@@ -13,7 +13,7 @@ internal data class PublicPageReceipt(
     val reported: Int? = null, val gap: SourceFailure? = null,
 )
 
-internal interface PlannedObservation : ScopedObservation { val receipt: PublicPageReceipt? }
+internal interface PlannedObservation : ScopedObservation { val ticket: PublicTicket; val receipt: PublicPageReceipt? }
 
 /**
  * SQLite is the queue: no directory array indexes, in-memory checkpoints, or cursor chains.
@@ -29,19 +29,58 @@ internal object PublicLedger {
             station TEXT NOT NULL, category INTEGER NOT NULL, page INTEGER NOT NULL,
             outcome TEXT, observed_at INTEGER, PRIMARY KEY(station,category,page),
             FOREIGN KEY(station,category) REFERENCES public_lane(station,category))""")
-        db.execSQL("CREATE INDEX IF NOT EXISTS public_queue ON public_page(outcome,page,station,category)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS public_queue ON public_page(outcome,(category!=0),page,station,category)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS public_selected ON public_page(station,category,outcome,page)")
+    }
+
+    /** v4 direct programme checkpoints contain an exact admitted path, next page and reported
+     * total. Import this unambiguous part of the old traversal. The old global directory-index
+     * cursor cannot safely identify a programme in a mutable station and is not replayed.
+     * Never derive URLs from stored names or use an unvalidated path in a request.
+     */
+    fun migrateDirectImports(db: SQLiteDatabase) {
+        val namespace = PublicRadioArchive.NAMESPACE
+        db.rawQuery("SELECT programme_id,confirmed_path FROM archive_programme_import WHERE source=?",arrayOf(namespace.value)).use { rows ->
+            while (rows.moveToNext()) {
+                val path = rows.getString(1)
+                val link = PublicCatalogueLink.parse("https://www.polskieradio.pl$path", PUBLIC_DIRECTORIES) ?: continue
+                if (link.episodePath != null || link.programme.programmeId(link.station).sourceKey != rows.getString(0)) continue
+                val station = link.station.id
+                val category = link.programme.category
+                admit(db,station,category,path)
+                val scope = "${namespace.value}\u001f${link.checkpointScope}"
+                db.rawQuery("SELECT cursor,pages,last_observed_at FROM archive_sync WHERE source=? AND mode='OBSERVATIONAL'",arrayOf(scope)).use { old ->
+                    if (!old.moveToFirst() || old.isNull(0)) return@use
+                    val coordinates = old.getString(0).split(':').map { it.toIntOrNull() }
+                    val next = coordinates.getOrNull(0) ?: return@use
+                    val total = coordinates.getOrNull(1) ?: return@use
+                    if (coordinates.size != 2 || total !in 1..MAX_REPORTED_EPISODES ||
+                        next !in 2..((total+EPISODES_PER_PAGE-1)/EPISODES_PER_PAGE) || old.getLong(1) != (next-1).toLong()) return@use
+                    val now = Instant.ofEpochMilli(old.getLong(2))
+                    commit(db,PublicPageReceipt(PublicTicket(link.station,category,path,1),reported=total),now)
+                    db.execSQL("UPDATE public_page SET outcome='OK',observed_at=? WHERE station=? AND category=? AND page<?",
+                        arrayOf<Any>(now.toEpochMilli(),station,category,next))
+                }
+            }
+        }
     }
 
     private fun admit(db: SQLiteDatabase, station: String, category: Int, path: String) {
-        db.execSQL("INSERT OR IGNORE INTO public_lane(station,category,path) VALUES(?,?,?)", arrayOf(station,category,path))
-        db.execSQL("INSERT OR IGNORE INTO public_page(station,category,page) VALUES(?,?,1)", arrayOf(station,category))
+        db.execSQL("INSERT OR IGNORE INTO public_lane(station,category,path) VALUES(?,?,?)", arrayOf<Any>(station,category,path))
+        db.execSQL("INSERT OR IGNORE INTO public_page(station,category,page) VALUES(?,?,1)", arrayOf<Any>(station,category))
     }
 
     /** Recheck only failures on retry, or revisit successful observations on a fresh explicit pass. */
     private fun reset(db: SQLiteDatabase, where: String, args: Array<String>) {
         val hasGaps = db.rawQuery("SELECT 1 FROM public_page WHERE $where AND outcome!='OK' LIMIT 1", args).use { it.moveToFirst() }
-        val filter = if (hasGaps) " AND outcome!='OK'" else ""
-        db.execSQL("UPDATE public_page SET outcome=NULL WHERE $where$filter", args)
+        if (hasGaps) {
+            // A now-missing tail can be a decreased publisher total, not a permanent
+            // bad page. Revalidate the affected lane's first page once per explicit retry.
+            db.execSQL("""UPDATE public_page SET outcome=NULL WHERE $where AND page=1 AND
+                EXISTS (SELECT 1 FROM public_page gap WHERE gap.station=public_page.station
+                    AND gap.category=public_page.category AND gap.outcome!='OK' AND gap.page>1)""",args)
+            db.execSQL("UPDATE public_page SET outcome=NULL WHERE $where AND outcome!='OK'",args)
+        } else db.execSQL("UPDATE public_page SET outcome=NULL WHERE $where",args)
     }
 
     fun choose(db: SQLiteDatabase, directories: List<PublicStationDirectory>, selected: PublicCatalogueLink?, restart: Boolean): PublicTicket? {
@@ -70,8 +109,9 @@ internal object PublicLedger {
     fun commit(db: SQLiteDatabase, receipt: PublicPageReceipt, now: Instant) {
         val t = receipt.ticket
         val key = arrayOf(t.station.id, t.category.toString())
-        val accepted = db.rawQuery("SELECT path FROM public_lane WHERE station=? AND category=?", key)
-            .use { if (it.moveToFirst()) it.getString(0) else null }
+        val prior = db.rawQuery("SELECT path,reported FROM public_lane WHERE station=? AND category=?", key)
+            .use { if (it.moveToFirst()) it.getString(0) to (if (it.isNull(1)) null else it.getInt(1)) else null }
+        val accepted = prior?.first
         // Never replace a known route or poison its successful checkpoint when a pasted alias fails.
         if (receipt.gap != null && accepted != t.path) return
         admit(db, t.station.id,t.category,t.path)
@@ -90,18 +130,18 @@ internal object PublicLedger {
                 }
                 if (changed) db.execSQL("UPDATE public_page SET outcome=NULL WHERE station=? AND category=? AND page=1",child)
             }
-            receipt.reported?.let { total ->
+            receipt.reported?.takeIf { it != prior?.second }?.let { total ->
                 val last = maxOf(1, (total + EPISODES_PER_PAGE - 1) / EPISODES_PER_PAGE)
-                db.execSQL("UPDATE public_lane SET reported=? WHERE station=? AND category=?", arrayOf(total,*key))
+                db.execSQL("UPDATE public_lane SET reported=? WHERE station=? AND category=?", arrayOf<Any>(total,*key))
                 // When the publisher shrinks its listing, retire now-out-of-range page tickets.
                 // Previously indexed episodes and all personal state remain untouched.
-                db.execSQL("DELETE FROM public_page WHERE station=? AND category=? AND page>?", arrayOf(*key,last))
+                db.execSQL("DELETE FROM public_page WHERE station=? AND category=? AND page>?", arrayOf<Any>(*key,last))
                 db.execSQL("""WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<?)
-                    INSERT OR IGNORE INTO public_page(station,category,page) SELECT ?,?,i FROM n""", arrayOf(last,*key))
+                    INSERT OR IGNORE INTO public_page(station,category,page) SELECT ?,?,i FROM n""", arrayOf<Any>(last,*key))
             }
         }
         db.execSQL("UPDATE public_page SET outcome=?, observed_at=? WHERE station=? AND category=? AND page=?",
-            arrayOf(receipt.gap?.name ?: "OK", now.toEpochMilli(), *key, t.page))
+            arrayOf<Any>(receipt.gap?.name ?: "OK", now.toEpochMilli(), *key, t.page))
     }
 
     fun status(db: SQLiteDatabase, base: IndexStatus, selected: PublicCatalogueLink?): IndexStatus {
@@ -114,7 +154,7 @@ internal object PublicLedger {
             MAX(last_at),MIN(reason)
             FROM (SELECT p.category,l.reported,COUNT(*) AS n,COUNT(CASE WHEN outcome='OK' THEN 1 END) AS ok,
             COUNT(CASE WHEN outcome!='OK' THEN 1 END) AS gaps,
-            MIN(CASE WHEN outcome!='OK' THEN outcome END) AS reason,MAX(observed_at) AS last_at
+            MIN(CASE WHEN outcome!='OK' THEN outcome END) AS reason,MAX(CASE WHEN outcome='OK' THEN observed_at END) AS last_at
             FROM public_page p JOIN public_lane l USING(station,category) WHERE $where GROUP BY p.station,p.category)""",args).use {
             it.moveToFirst()
             val mediaArgs = if (selected == null) arrayOf(base.namespace.value)

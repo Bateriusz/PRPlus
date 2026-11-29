@@ -37,6 +37,7 @@
     <string name="archive_discover">Indeksuj publiczny katalog</string>
     <string name="archive_continue">Kontynuuj indeksowanie</string>
     <string name="archive_fetch_programme">Wczytaj odcinki tej audycji</string>
+    <string name="archive_refresh_programme">Sprawdź nowe odcinki tej audycji</string>
     <string name="archive_continue_programme">Kontynuuj pobieranie odcinków</string>
     <string name="archive_programme_not_fetched">Ta audycja jest w katalogu. Jej lista odcinków nie została jeszcze sprawdzona.</string>
     <string name="archive_empty_programme_confirmed">W ostatnio sprawdzonym spisie wydawca nie podał żadnych odcinków tej audycji.</string>
@@ -78,6 +79,7 @@
     <string name="archive_date_unknown">Brak daty emisji</string>
     <string name="archive_duration">Czas trwania: %1$s</string>
     <string name="archive_presenters">Prowadzący: %1$s</string>
+    <string name="archive_unsupported_locator">Wydawca podał nagranie, ale nie ma jednoznacznego obsługiwanego linku MP3.</string>
     <string name="archive_mp3">Publiczny link MP3</string>
     <string name="archive_no_mp3">Brak publicznego linku MP3</string>
     <string name="archive_play">Odtwórz</string>

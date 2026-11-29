@@ -196,6 +196,73 @@ class ArchiveBrowserUiTest {
     }
 
     @Test
+    fun foregroundSessionAutomaticallyAdvancesBatchesAndGivesSelectedProgrammeFirstTurn() {
+        val base = Fixture()
+        val events = mutableListOf<String>()
+        val firstPageInFlight = CompletableDeferred<Unit>()
+        val finishFirstPage = CompletableDeferred<Unit>()
+        val secondBatch = CompletableDeferred<Unit>()
+        val callsAtPause = CompletableDeferred<Unit>()
+        var globalPages = 0
+        var selectedPages = 0
+        val data = object : ArchiveBrowserData by base {
+            override suspend fun programmeImport(programme: ArchiveRow): ProgrammeImportInfo? {
+                if (programme.entry.id != base.knownProgramme.id) return null
+                val scope = base.status().copy(committedPages = selectedPages.toLong(),
+                    checkpoint = if (selectedPages in 1..5) selectedPages.toString() else null)
+                return ProgrammeImportInfo(Fixture.PROGRAMME_LINK, scope, selectedPages.toLong())
+            }
+            override suspend fun refresh(restart: Boolean): IndexStatus {
+                if (globalPages == 0) {
+                    firstPageInFlight.complete(Unit)
+                    finishFirstPage.await()
+                }
+                if (globalPages == 10 && !secondBatch.isCompleted) {
+                    secondBatch.complete(Unit)
+                    callsAtPause.await() // cancellation leaves this request uncommitted
+                }
+                events.add("global:" + ++globalPages)
+                return base.status().copy(committedPages = globalPages.toLong(),
+                    checkpoint = if (globalPages < 20) globalPages.toString() else null)
+            }
+            override suspend fun import(preview: ArchiveLinkPreview, restart: Boolean): ArchiveImport {
+                events.add("selected:" + ++selectedPages)
+                return ArchiveImport(base.status().copy(committedPages = selectedPages.toLong(),
+                    checkpoint = if (selectedPages < 6) selectedPages.toString() else null), base.knownProgramme.key)
+            }
+        }
+        val session = ArchiveBrowserModel(data)
+        try {
+            ui.setContent { PRPlusTheme { ArchiveBrowserScreen(session) } }
+            ui.waitUntil(8_000) { !session.state.value.loading }
+            ui.runOnIdle { session.discover() }
+            ui.waitUntil(8_000) { firstPageInFlight.isCompleted }
+            ui.runOnIdle { session.open(ArchiveRow(base.knownProgramme)) }
+            ui.waitUntil(8_000) { session.state.value.programmeImport != null }
+            // The programme action has no confirmation form, even while ordinary
+            // discovery is in flight. The next request must be the selected programme.
+            ui.onNodeWithTag("archive-screen").performScrollToNode(hasTestTag("programme-fetch"))
+            ui.onNodeWithTag("programme-fetch").performClick()
+            finishFirstPage.complete(Unit)
+            ui.waitUntil(12_000) { secondBatch.isCompleted }
+            ui.runOnIdle {
+                assertEquals(listOf("global:1", "selected:1", "selected:2", "selected:3", "global:2"), events.take(5))
+                assertEquals(6, selectedPages)
+                assertEquals(10, globalPages)
+                session.pauseNetworkWork()
+            }
+            callsAtPause.complete(Unit)
+            ui.runOnIdle {
+                assertEquals(10, globalPages)
+                assertEquals(null, session.state.value.work)
+                session.discover()
+            }
+            ui.waitUntil(12_000) { session.state.value.work == null && globalPages == 20 }
+            ui.runOnIdle { assertEquals(26, events.size) }
+        } finally { ui.runOnIdle { session.viewModelScope.cancel() } }
+    }
+
+    @Test
     fun offlineRefreshShowsCachedRowsAndCanBeRetried() {
         launch()
         clickText("Indeksuj publiczny katalog")

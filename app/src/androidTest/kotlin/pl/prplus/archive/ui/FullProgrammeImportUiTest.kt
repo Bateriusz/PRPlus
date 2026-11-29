@@ -58,6 +58,55 @@ class FullProgrammeImportUiTest {
     @get:Rule val ui = createComposeRule()
 
     @Test
+    fun localSearchOpensDirectoryOnlyProgrammeWithoutNetworkAndFetchesItInOneTap() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val station = PublicStationDirectory("dwojka", "Dwójka")
+        val route = "/dwojka/audycje/glosy-z-przeszlosci,755"
+        val calls = CopyOnWriteArrayList<String>()
+        val source = PublicRadioArchive.withTransport(PublicCatalogueTransport { path, _ ->
+            calls += path
+            check(path == route)
+            val parts = path.split('/').joinToString(",") { JsonPrimitive(it).toString() }
+            val record = """{"antenna":"dwojka","categoryId":755,"showName":"Głosy z przeszłości","total":1,"showEpisodes":[{"articleId":12345,"title":"Nagranie testowe","sounds":["https://static.prsa.pl/f14f2800-ec58-4223-bae0-dab39be57ac2.mp3"]}]}"""
+            val stream = "0:{\"urlParts\":[$parts]}\n1:$record\n"
+            """<html><script>self.__next_f.push([1,${JsonPrimitive(stream)}])</script></html>"""
+        }, listOf(station))
+        ArchiveRepository(context, null).use { repository ->
+            // Represents an upgraded local catalogue with programme provenance but
+            // no admitted direct-import route and no episode rows.
+            val programme = Programme(ArchiveId(source.namespace, "dwojka:755"), station.stationId(),
+                "Głosy z przeszłości", provenance = ArchiveProvenance(route))
+            runBlocking {
+                repository.synchronize(object : ArchiveSource {
+                    override val namespace = source.namespace
+                    override suspend fun fetch(request: ArchiveRequest): ArchiveReply =
+                        ArchiveReply.Page("prior-directory", listOf(station.entry(), programme), null)
+                }, RefreshMode.OBSERVATIONAL)
+                assertEquals(null, repository.programmeImportPath(programme.id))
+            }
+            val model = ArchiveBrowserModel(LocalArchiveBrowserData(repository, source))
+            try {
+                ui.setContent { PRPlusTheme { ArchiveBrowserScreen(model) } }
+                ui.waitUntil(8_000) { !model.state.value.loading }
+                ui.onNodeWithTag("archive-search").performClick()
+                input("archive-query", "Glosy")
+                ui.waitUntil(8_000) { model.state.value.rows.any { it.key == programme.key } }
+                clickRow("dwojka:755")
+                show("Ta audycja jest w katalogu. Jej lista odcinków nie została jeszcze sprawdzona.")
+                assertTrue(calls.isEmpty())
+                click("Wczytaj odcinki tej audycji")
+                ui.waitUntil(12_000) { model.state.value.rows.any { it.hasMp3 } && model.state.value.work == null }
+                clickRow("dwojka:755:12345")
+                show("Publiczny link MP3")
+                ui.onNodeWithTag("archive-screen").performScrollToNode(hasTestTag("playback-entry"))
+                ui.onNodeWithTag("playback-entry").assertIsDisplayed()
+                assertEquals(listOf(route), calls.toList())
+                saveUiScreenshot("selected-programme-source")
+            } finally { ui.runOnIdle { model.viewModelScope.cancel() } }
+        }
+    }
+
+    @Test
     fun latePageLinkImportsAll312PartsAcross32PagesAndResumesPastAnInterruption() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val database = "complete-programme-${UUID.randomUUID()}.db"
@@ -109,10 +158,7 @@ class FullProgrammeImportUiTest {
                 assertEquals(100L, state.counts.episodes)
             }
 
-            click("Wczytaj kolejne odcinki z linku")
-            show("Sprawdź link przed dodaniem")
-            ui.waitUntil(8_000) { !model.state.value.loading }
-            click("Dodaj do katalogu")
+            click("Kontynuuj pobieranie odcinków")
             ui.waitUntil(8_000) {
                 resumedReachedTwelve.get() && model.state.value.route.kind == ArchiveScreenKind.PROGRAMME &&
                     !model.state.value.loading

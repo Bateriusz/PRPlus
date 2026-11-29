@@ -74,7 +74,7 @@ internal object PublicCatalogueHtml {
         val total = listing.number("total")?.takeIf { it in 0..MAX_REPORTED_EPISODES }
             ?: malformedPublicCatalogue()
         val remaining = total - (page - 1) * EPISODES_PER_PAGE
-        if (episodes.size != remaining.coerceIn(0, EPISODES_PER_PAGE) || (remaining <= 0 && page > 1)) {
+        if (episodes.size != remaining.coerceIn(0, EPISODES_PER_PAGE)) {
             throw PublicCatalogueRejection(SourceFailure.COVERAGE_MISMATCH)
         }
         val entries = episodes.map {

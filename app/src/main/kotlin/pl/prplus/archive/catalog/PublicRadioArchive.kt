@@ -56,10 +56,10 @@ class PublicRadioArchive private constructor(
         if (link.episodePath == null) programmeStatus(repository, link) else repository.observationStatus(namespace, link.checkpointScope)
 
     internal suspend fun catalogueStatus(repository: ArchiveRepository): IndexStatus =
-        repository.publicIndex { publicStatus(null) }
+        repository.publicIndex { publicStatus(null,clock.instant()) }
 
     internal suspend fun programmeStatus(repository: ArchiveRepository, link: PublicCatalogueLink): IndexStatus =
-        repository.publicIndex { publicStatus(link) }
+        repository.publicIndex { publicStatus(link,clock.instant()) }
 
     internal suspend fun refreshProgramme(repository: ArchiveRepository, link: PublicCatalogueLink, restart: Boolean): PublicImportReceipt {
         require(link.episodePath == null)
@@ -82,24 +82,30 @@ class PublicRadioArchive private constructor(
     private suspend fun advance(
         repository: ArchiveRepository, selected: PublicCatalogueLink?, maxPages: Int, restart: Boolean,
     ): IndexStatus = dispatch.withLock {
+        val initial = repository.publicIndex { publicStatus(selected,clock.instant()) }
+        if (initial.retryNotBefore?.isAfter(clock.instant()) == true) return@withLock initial
         repeat(maxPages) { i ->
             val ticket = repository.publicIndex { choosePublicWork(directories, selected, i == 0 && restart) }
-                ?: return@withLock repository.publicIndex { publicStatus(selected) }
+                ?: return@withLock repository.publicIndex { publicStatus(selected,clock.instant()) }
             val work = plannedSource(ticket)
             val result = repository.synchronize(work, RefreshMode.OBSERVATIONAL, restart = true, maxPages = 1)
-            val view = repository.publicIndex { publicStatus(selected) }
-            if (result.failure != null) return@withLock view.copy(failure=result.failure, retryNotBefore=result.retryNotBefore)
+            val view = repository.publicIndex { publicStatus(selected,clock.instant()) }
+            if (result.failure != null && !(result.failure == SourceFailure.INVALID_METADATA &&
+                    selected == null && view.inventory?.gaps != 0 && view.checkpoint != null)) {
+                return@withLock view.copy(failure=result.failure, retryNotBefore=result.retryNotBefore)
+            }
             if (work.receipt?.gap != null && selected != null && ticket.path !=
-                repository.programmeImportPath(selected.programme.programmeId(selected.station))) {
+                repository.publicProgrammePath(selected.programme.programmeId(selected.station))) {
                 return@withLock view.copy(failure = work.receipt?.gap)
             }
             if (view.checkpoint == null) return@withLock view
         }
-        repository.publicIndex { publicStatus(selected) }
+        repository.publicIndex { publicStatus(selected,clock.instant()) }
     }
 
-    private fun plannedSource(ticket: PublicTicket): PlannedObservation = object : PlannedObservation {
+    private fun plannedSource(unit: PublicTicket): PlannedObservation = object : PlannedObservation {
         override val namespace = NAMESPACE
+        override val ticket = unit
         override val checkpointScope = PLANNER_SCOPE
         override var receipt: PublicPageReceipt? = null
         override val programmeRoute = if (ticket.category != 0) ProgrammeRouteAdmission(
@@ -169,7 +175,8 @@ class PublicRadioArchive private constructor(
                 if (link.episodePath != null) {
                     if (request.cursor != null) malformedPublicCatalogue()
                     val html = transport.read(link.episodePath, clock)
-                    val entry = PublicCatalogueHtml.episodeDetail(html, link)
+                    val raw = PublicCatalogueHtml.episodeDetail(html, link)
+                    val entry = raw.copy(episode=raw.episode.copy(provenance=ArchiveProvenance(link.episodePath)))
                     episodeObserved(entry.episode.key)
                     return@fetchSafely ArchiveReply.Page(
                         CONTRACT_VERSION,
@@ -316,7 +323,7 @@ class PublicRadioArchive private constructor(
 
 internal data class PublicImportReceipt(val status: IndexStatus, val committed: EntryKey?)
 
-private val PUBLIC_DIRECTORIES = listOf(
+internal val PUBLIC_DIRECTORIES = listOf(
     PublicStationDirectory(
         "trojka", "Trójka",
         listOf(

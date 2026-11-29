@@ -25,6 +25,7 @@ The app uses Kotlin, Jetpack Compose, Material 3 and Gradle Kotlin DSL. The meta
 - [Requirements](docs/REQUIREMENTS.md)
 - [Architecture](docs/ARCHITECTURE.md)
 - [Archive storage and search](docs/ARCHIVE_OFFLINE.md)
+- [Foreground catalogue sync, coverage report and playback acceptance](docs/ARCHIVE_SYNC.md)
 - [Public archive metadata pilot and coverage evidence](docs/ARCHIVE_PUBLIC.md)
 - [Roadmap and backlog](docs/ROADMAP.md)
 - [Archived MP3 playback](docs/PLAYBACK.md)

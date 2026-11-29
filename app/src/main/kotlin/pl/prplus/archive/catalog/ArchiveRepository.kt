@@ -44,6 +44,8 @@ class ArchiveRepository(
     internal suspend fun programmeImportPath(programme: ArchiveId): String? =
         withContext(io) { database.programmeImportPath(programme) }
 
+    internal suspend fun publicProgrammePath(id: ArchiveId): String? = withContext(io) { database.publicProgrammePath(id) }
+
     internal suspend fun programmeEpisodeCount(programme: ArchiveId): Long =
         withContext(io) { database.programmeEpisodeCount(programme) }
 
@@ -106,7 +108,10 @@ class ArchiveRepository(
             coroutine.ensureActive()
             when (response) {
                 is ArchiveReply.Rejected -> {
-                    database.reject(expected, response.failure, retryDeadline(response))
+                    val delayed = (source as? PlannedObservation)?.ticket?.takeIf {
+                        response.failure in setOf(SourceFailure.TIMEOUT, SourceFailure.TEMPORARILY_UNAVAILABLE)
+                    }?.let { PublicPageReceipt(it,gap=response.failure) }
+                    database.reject(expected, response.failure, retryDeadline(response), delayed, now())
                     return@withContext database.status(namespace, checkpoint)
                 }
                 is ArchiveReply.Page -> {
@@ -115,6 +120,15 @@ class ArchiveRepository(
                         database.apply(expected, response, now(), scoped?.programmeRoute, (source as? PlannedObservation)?.receipt, coroutine::ensureActive)
                             ?: return@withContext database.status(namespace, checkpoint)
                     } catch (invalid: InvalidPage) {
+                        val planned = source as? PlannedObservation
+                        if (planned != null && invalid.failure == SourceFailure.INVALID_METADATA) {
+                            // Validation or a constraint rejected this page after its body parsed.
+                            // apply() has rolled back all entries. Quarantine the ticket atomically
+                            // instead of repeating the same bad content or blocking other programmes.
+                            database.apply(expected, ArchiveReply.Page(response.revision, emptyList(), null, skippedListing=true),
+                                now(), null, PublicPageReceipt(planned.ticket,gap=invalid.failure), coroutine::ensureActive)
+                            return@withContext database.status(namespace, checkpoint).copy(failure=invalid.failure)
+                        }
                         database.reject(expected, invalid.failure)
                         return@withContext database.status(namespace, checkpoint)
                     }

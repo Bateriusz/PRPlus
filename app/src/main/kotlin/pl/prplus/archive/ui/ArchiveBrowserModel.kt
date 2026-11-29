@@ -271,7 +271,8 @@ internal class ArchiveBrowserModel(
         val info = current.programmeImport ?: return
         if (current.route.kind != ArchiveScreenKind.PROGRAMME || current.work == ArchiveWork.IMPORT) return
         val preview = data.preview(info.link)?.takeUnless { it.isEpisode } ?: return
-        val selection = PriorityProgramme(current.route, preview, info.status.failure.requiresRestart())
+        val retryGaps = info.status.checkpoint == null && info.status.skippedListings > 0
+        val selection = PriorityProgramme(current.route, preview, info.complete || retryGaps || info.status.failure.requiresRestart())
         if (current.work == ArchiveWork.DISCOVERY) {
             // The running session picks this up after at most its single in-flight request.
             priority = selection
@@ -332,6 +333,8 @@ internal class ArchiveBrowserModel(
                 }
                 requests++
                 _state.update { it.copy(progress = requests) }
+                // Keep local search/station lists navigable while indexing. A functional
+                // page remains on screen; updating it does not navigate or fetch.
                 if (requests == 1 || requests % REQUEST_BATCH == 0) reload()
                 // Each page is independently committed. Continue the next short batch
                 // without requiring another tap; yield to input, lifecycle and pause.
@@ -346,10 +349,11 @@ internal class ArchiveBrowserModel(
         val episode = row.entry as? Episode ?: return
         if (row.hasMp3 || !row.canCheckDetail || _state.value.route != ArchiveRoute.from(episode.key)) return
         beginWork(ArchiveWork.IMPORT) {
-            _state.update { it.copy(activeImportRoute = ArchiveRoute.from(episode.key), checkedEpisode = null) }
+            _state.update { it.copy(activeImportRoute = ArchiveRoute.from(episode.key), checkedEpisode = episode.key,
+                importStatus = null) }
             val receipt = data.refreshEpisode(episode)
             _state.update { it.copy(
-                importStatus = receipt?.status, importError = receipt == null || receipt.status.failure != null,
+                importStatus = receipt?.status, importError = receipt == null || receipt.target != episode.key || receipt.status.failure != null,
                 checkedEpisode = episode.key,
             ) }
             reload()

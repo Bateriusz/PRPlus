@@ -68,6 +68,7 @@ python3 ci/android-report.py prepare "$mode" "$root"
 {
     printf 'event=%s\n' "${GITHUB_EVENT_NAME:-local}"
     printf 'tested_checkout=%s\n' "$(git rev-parse HEAD)"
+    printf 'tested_tree=%s\n' "$(git rev-parse 'HEAD^{tree}')"
     printf 'event_head=%s\n' "${PRPLUS_EVENT_HEAD:-unknown}"
     printf 'event_base=%s\n' "${PRPLUS_EVENT_BASE:-not-a-pr}"
     printf 'runner=%s\n' "${RUNNER_OS:-Linux}"

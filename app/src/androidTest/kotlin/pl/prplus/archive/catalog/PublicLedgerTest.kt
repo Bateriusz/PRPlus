@@ -1,0 +1,261 @@
+package pl.prplus.archive.catalog
+
+import android.database.sqlite.SQLiteDatabase
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.JsonPrimitive
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.time.Clock
+import java.time.Instant
+import java.time.ZoneOffset
+import java.util.UUID
+
+@RunWith(AndroidJUnit4::class)
+class PublicLedgerTest {
+    private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
+    private val clock = Clock.fixed(Instant.parse("2026-11-01T12:00:00Z"),ZoneOffset.UTC)
+    private val sites = listOf("trojka","dwojka","jedynka","chopin").map { PublicStationDirectory(it,it) }
+    private val data = mapOf("trojka" to listOf(9101 to 312,11445 to 91,8685 to 14),
+        "dwojka" to listOf(755 to 22), "jedynka" to listOf(15 to 8),"chopin" to listOf(9 to 0))
+    private fun path(station: String, category: Int) = "/$station/audycje/programme,$category"
+
+    private fun document(path: String, json: String, links: String=""): String {
+        val parts = path.split('/').joinToString(",") { JsonPrimitive(it).toString() }
+        val packet = "0:{\"urlParts\":[$parts]}\n1:$json\n"
+        return "$links<script>self.__next_f.push([1,${JsonPrimitive(packet)}])</script>"
+    }
+
+    private fun catalogue(path: String, overrideTotal: Int?=null): String {
+        val station = path.split('/')[1]
+        val programmes = data.getValue(station)
+        if (path == "/$station/audycje") {
+            val rows = programmes.joinToString(",") { (id,_) -> """{"categoryId":$id,"name":"Programme $id"}""" }
+            val links = programmes.joinToString("") { (id,_) -> """<a href="${this.path(station,id)}">Programme $id</a>""" }
+            return document(path,"""{"station":"$station","data":[$rows]}""",links)
+        }
+        val id = path.substringAfterLast(',').substringBefore('?').toInt()
+        val total = overrideTotal ?: programmes.single { it.first==id }.second
+        val page = path.substringAfter("?page=","1").toInt()
+        val rows = ((page-1)*10+1..minOf(page*10,total)).joinToString(",") { n ->
+            """{"articleId":$n,"title":"Programme $id episode $n","sounds":["https://static.prsa.pl/00000000-0000-4000-8000-000000000001.mp3"]}"""
+        }
+        return document(path,"""{"antenna":"$station","categoryId":$id,"total":$total,"showName":"Programme $id","showEpisodes":[$rows]}""")
+    }
+
+    @Test fun breadthSelectedDurableGapAndReconciliation() = runBlocking {
+        val name = "public-ledger-${UUID.randomUUID()}.db"
+        val calls = mutableListOf<String>()
+        val bad = path("trojka",9101) + "?page=2"
+        var fail = true
+        var dreadTotal = 91
+        val source = PublicRadioArchive.withTransport(PublicCatalogueTransport { url,_ ->
+            calls += url
+            if (url == bad && fail) throw PublicCatalogueRejection(SourceFailure.INVALID_METADATA,localListingFailure=true)
+            catalogue(url,dreadTotal.takeIf { ",11445" in url })
+        },sites,clock)
+        val selected = source.previewLink("https://www.polskieradio.pl"+path("dwojka",755))!!
+        try {
+            ArchiveRepository(context,name,clock).use { repo ->
+                assertEquals(0, source.catalogueStatus(repo).inventory!!.observedPages)
+                source.refresh(repo,4)
+                assertEquals(sites.map { it.path }.toSet(), calls.toSet())
+                assertEquals(6,source.catalogueStatus(repo).inventory!!.programmes)
+                assertEquals(0L,source.catalogueStatus(repo).counts.episodes)
+                assertNotNull(source.programmeStatus(repo,selected).checkpoint)
+                assertEquals(4,calls.size)
+                val first = source.refreshProgramme(repo,selected,false)
+                assertEquals(path("dwojka",755),calls.last())
+                assertEquals(10L,first.status.counts.episodes)
+            }
+            ArchiveRepository(context,name,clock).use { repo ->
+                assertEquals(1,source.programmeStatus(repo,selected).inventory!!.observedPages)
+                repeat(3) { source.refresh(repo,1) }
+                val state = source.refresh(repo,40)
+                if (state.checkpoint != null) source.refresh(repo,40)
+                var status = source.catalogueStatus(repo)
+                assertNull(status.checkpoint)
+                assertEquals(1,status.inventory!!.gaps)
+                assertEquals(437L,status.counts.episodes) // all reachable articles, excluding ten on failed Wiernik p2
+                assertEquals(SourceFailure.INVALID_METADATA,status.failure)
+                assertTrue(calls.indexOf(path("trojka",11445)) < calls.indexOf(bad))
+                assertTrue(calls.indexOf(path("jedynka",15)) < calls.indexOf(bad))
+                assertTrue(calls.contains(path("trojka",9101)+"?page=32"))
+                assertTrue(calls.contains(path("trojka",11445)+"?page=10"))
+                fail = false
+                val before = calls.size
+                status = source.refresh(repo,2,restart=true)
+                assertEquals(listOf(path("trojka",9101),bad),calls.drop(before))
+                assertEquals(0,status.inventory!!.gaps)
+                assertEquals(447L,status.counts.episodes)
+                assertEquals(447,status.inventory!!.references)
+                assertEquals(6,status.inventory!!.completed)
+                // Real listings are mutable. Shrinking totals retire tickets, never archive rows.
+                dreadTotal=8
+                val dread = source.previewLink("https://www.polskieradio.pl"+path("trojka",11445))!!
+                val shrunk = source.refreshProgramme(repo,dread,true).status
+                assertEquals(8,shrunk.inventory!!.reportedArticles)
+                assertEquals(1,shrunk.inventory!!.expectedPages)
+                assertEquals(91L,repo.programmeEpisodeCount(dread.programme.programmeId(dread.station)))
+            }
+        } finally { context.deleteDatabase(name) }
+        Unit
+    }
+
+    @Test fun renamedAdmittedRouteSupersedesOldImportAndFailedAliasTerminates() = runBlocking {
+        val name = "public-alias-${UUID.randomUUID()}.db"
+        val old = path("dwojka",755)
+        val fresh = old.replace("programme,", "nowa,")
+        var renamed = false
+        val calls = mutableListOf<String>()
+        val source = PublicRadioArchive.withTransport(PublicCatalogueTransport { p,_ ->
+            calls += p
+            if (renamed && p==old) throw PublicCatalogueRejection(SourceFailure.INVALID_METADATA,localListingFailure=true)
+            if (renamed && p=="/dwojka/audycje") catalogue(p).replace(old,fresh) else catalogue(p)
+        },sites,clock)
+        try {
+            val previous=source.previewLink("https://www.polskieradio.pl"+old)!!
+            val updated=source.previewLink("https://www.polskieradio.pl"+fresh)!!
+            ArchiveRepository(context,name,clock).use { repo ->
+                source.refreshProgramme(repo,previous,false)
+                renamed=true
+                source.refresh(repo,4)
+                assertEquals(fresh,repo.publicProgrammePath(previous.programme.programmeId(previous.station)))
+                val before=calls.size
+                val gap=source.refreshProgramme(repo,previous,false)
+                assertEquals(SourceFailure.INVALID_METADATA,gap.status.failure)
+                assertEquals(listOf(old),calls.drop(before))
+                assertNull(source.refreshProgramme(repo,updated,false).status.failure)
+                assertEquals(fresh,calls.last())
+            }
+        } finally { context.deleteDatabase(name) }
+        Unit
+    }
+
+    @Test fun rateLimitAcrossProcessAndDirectRouteDoesNotSpendAnotherRequest() = runBlocking {
+        val name = "public-quota-${UUID.randomUUID()}.db"
+        val calls = mutableListOf<String>()
+        val url = "https://www.polskieradio.pl"+path("dwojka",755)
+        val until = clock.instant().plusSeconds(120)
+        try {
+            val source = PublicRadioArchive.withTransport(PublicCatalogueTransport { p,_ ->
+                calls += p; throw PublicCatalogueRejection(SourceFailure.RATE_LIMITED,until)
+            },sites,clock)
+            ArchiveRepository(context,name,clock).use { repo ->
+                assertEquals(until,source.refresh(repo,1).retryNotBefore)
+            }
+            ArchiveRepository(context,name,clock).use { repo ->
+                assertEquals(until,source.catalogueStatus(repo).retryNotBefore)
+                assertEquals(until,source.importLink(repo,url,restart=true).retryNotBefore)
+                assertEquals(1,calls.size)
+            }
+        } finally { context.deleteDatabase(name) }
+        Unit
+    }
+
+    @Test fun temporaryFailureRotatesAfterHostWideCooldownIncludingSeparateEpisodeScope() = runBlocking {
+        val name = "public-503-${UUID.randomUUID()}.db"
+        val calls = mutableListOf<String>()
+        val until = clock.instant().plusSeconds(120)
+        val direct = "https://www.polskieradio.pl"+path("dwojka",755)+"/odcinek/detail,00000000-0000-4000-8000-000000000001"
+        val outage = PublicRadioArchive.withTransport(PublicCatalogueTransport { p,_ ->
+            calls+=p; throw PublicCatalogueRejection(SourceFailure.TEMPORARILY_UNAVAILABLE,until)
+        },sites,clock)
+        try {
+            ArchiveRepository(context,name,clock).use { repo ->
+                assertEquals(until,outage.refresh(repo,1).retryNotBefore)
+                assertEquals(until,outage.importLink(repo,direct).retryNotBefore)
+                assertEquals(1,calls.size)
+            }
+            val recoveredClock=Clock.fixed(until.plusSeconds(1),ZoneOffset.UTC)
+            val available=PublicRadioArchive.withTransport(PublicCatalogueTransport { p,_ -> calls+=p; catalogue(p) },sites,recoveredClock)
+            ArchiveRepository(context,name,recoveredClock).use { repo ->
+                assertEquals(1,available.catalogueStatus(repo).inventory!!.gaps)
+                available.refresh(repo,1)
+                assertNotEquals(calls.first(),calls.last())
+            }
+        } finally { context.deleteDatabase(name) }
+        Unit
+    }
+
+    @Test fun verifiedDetailSurvivesSubsequentInconclusiveListingButAnotherArticleNeverSubstitutes() = runBlocking {
+        val name = "public-detail-${UUID.randomUUID()}.db"
+        val programme=path("dwojka",755)
+        val uuid="00000000-0000-4000-8000-000000000001"
+        val detail="$programme/odcinek/test,$uuid"
+        var article=999
+        val calls=mutableListOf<String>()
+        val source=PublicRadioArchive.withTransport(PublicCatalogueTransport { p,_ ->
+            calls+=p
+            if (p==detail) document(p,"""{"antenna":"dwojka","categoryId":755,"showTitle":"Programme","articleId":$article,"title":"Title","sounds":["http://static.prsa.pl/$uuid.mp3"]}""")
+            else document(p,"""{"antenna":"dwojka","categoryId":755,"total":1,"showName":"Programme","showEpisodes":[{"articleId":1,"title":"Title","sounds":[]}]}""",
+                """<a href="$detail"><h4>Title</h4></a>""")
+        },sites,clock)
+        try {
+            ArchiveRepository(context,name,clock).use { repo ->
+                val link=source.previewLink("https://www.polskieradio.pl"+programme)!!
+                source.refreshProgramme(repo,link,false)
+                val key=EntryKey(EntryKind.EPISODE,ArchiveId(source.namespace,"dwojka:755:1"))
+                val original=repo.entry(key) as Episode
+                assertNull(PublicRadioArchive.resolveMp3(original))
+                assertEquals(detail,original.provenance?.catalogueRef)
+                val mismatch=source.refreshEpisode(repo,original)!!
+                assertEquals(SourceFailure.INVALID_METADATA,mismatch.status.failure)
+                assertNull(repo.entry(EntryKey(EntryKind.EPISODE,ArchiveId(source.namespace,"dwojka:755:999"))))
+                article=1
+                assertNull(source.refreshEpisode(repo,original)!!.status.failure)
+                source.refreshProgramme(repo,link,true)
+                assertNotNull(PublicRadioArchive.resolveMp3(repo.entry(key) as Episode))
+                assertEquals(listOf(programme,detail,detail,programme),calls)
+            }
+        } finally { context.deleteDatabase(name) }
+        Unit
+    }
+
+    @Test fun invalidDuplicateArticleRollsBackAndQuarantinesOnlyThatPage() = runBlocking {
+        val name = "public-duplicate-${UUID.randomUUID()}.db"
+        val bad=path("trojka",8685)
+        val source=PublicRadioArchive.withTransport(PublicCatalogueTransport { p,_ ->
+            if(p==bad) document(p,"""{"antenna":"trojka","categoryId":8685,"total":2,"showName":"Bad","showEpisodes":[{"articleId":1,"title":"a"},{"articleId":1,"title":"b"}]}""")
+            else catalogue(p)
+        },sites,clock)
+        try {
+            ArchiveRepository(context,name,clock).use { repo ->
+                repeat(3) { source.refresh(repo,40) }
+                val state=source.catalogueStatus(repo)
+                assertEquals(1,state.inventory!!.gaps)
+                assertEquals(0L,repo.programmeEpisodeCount(ArchiveId(source.namespace,"trojka:8685")))
+                assertEquals(312L,repo.programmeEpisodeCount(ArchiveId(source.namespace,"trojka:9101")))
+            }
+        } finally { context.deleteDatabase(name) }
+        Unit
+    }
+
+    @Test fun migratesV4ConfirmedProgrammeCheckpointWithoutNetwork() = runBlocking {
+        val name = "public-v4-${UUID.randomUUID()}.db"
+        try {
+            val source = PublicRadioArchive.withTransport(PublicCatalogueTransport { p,_ -> catalogue(p) },sites,clock)
+            val link = source.previewLink("https://www.polskieradio.pl"+path("trojka",9101))!!
+            ArchiveRepository(context,name,clock).use { repo ->
+                // The legacy adapter records the same schema-v4 direct cursor as an installed APK.
+                repo.synchronize(source.linkSource(link),RefreshMode.OBSERVATIONAL,maxPages=3)
+            }
+            SQLiteDatabase.openDatabase(context.getDatabasePath(name).path,null,SQLiteDatabase.OPEN_READWRITE).use {
+                it.execSQL("DROP TABLE public_page"); it.execSQL("DROP TABLE public_lane"); it.version=4
+            }
+            val calls = mutableListOf<String>()
+            val upgraded = PublicRadioArchive.withTransport(PublicCatalogueTransport { p,_ -> calls+=p; catalogue(p) },sites,clock)
+            ArchiveRepository(context,name,clock).use { repo ->
+                val restored = upgraded.programmeStatus(repo,link)
+                assertEquals(3L,restored.committedPages)
+                assertEquals(30L,restored.counts.episodes)
+                assertTrue(calls.isEmpty())
+                upgraded.refreshProgramme(repo,link,false)
+                assertEquals(listOf(link.programme.path+"?page=4"),calls)
+            }
+        } finally { context.deleteDatabase(name) }
+        Unit
+    }
+}
