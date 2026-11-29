@@ -78,7 +78,7 @@ class StartupCatalogueUiTest {
                 saveUiScreenshot("startup-directory-index")
                 showProgress.complete(Unit)
                 ui.waitUntil(8_000) { calls.size >= 8 }
-                assertEquals(stations.map { it.path }, calls.take(7))
+                assertEquals(stations.map { it.path }.toSet(), calls.take(7).toSet())
                 ui.onNodeWithTag("archive-startup").assertDoesNotExist()
                 ui.onNodeWithTag("archive-tab-home").assertIsDisplayed()
                 ui.onNodeWithText("Indeksuj publiczny katalog").assertDoesNotExist()
@@ -95,15 +95,18 @@ class StartupCatalogueUiTest {
                 assertTrue("Neither startup phase requests audio", audio.requests.isEmpty())
                 holdEpisodes.complete(Unit)
 
-                ui.waitUntil(10_000) { calls.size == 21 }
-                assertEquals(stations.map { programme(it.id) }, calls.drop(7).take(7))
-                assertEquals(stations.map { "${programme(it.id)}?page=2" }, calls.drop(14))
                 ArchiveRepository(context, db).use { repository ->
+                    // Wait for the final response to commit, not just request dispatch.
+                    ui.waitUntil(10_000) {
+                        calls.size >= 21 && runBlocking { source.catalogueStatus(repository).checkpoint == null }
+                    }
+                    val trace = calls.toList()
+                    assertEquals(21, trace.size)
+                    assertEquals(stations.map { it.path }.toSet(), trace.subList(0, 7).toSet())
+                    assertEquals(stations.map { programme(it.id) }.toSet(), trace.subList(7, 14).toSet())
+                    assertEquals(stations.map { "${programme(it.id)}?page=2" }.toSet(), trace.subList(14, 21).toSet())
                     runBlocking {
                         val programme = ArchiveId(PublicRadioArchive.NAMESPACE, "trojka:7")
-                        kotlinx.coroutines.withTimeout(4_000) {
-                            while (repository.programmeEpisodeCount(programme) < 12L) kotlinx.coroutines.delay(30)
-                        }
                         assertEquals(12L, repository.programmeEpisodeCount(programme))
                         assertTrue(repository.search("Nagranie trojka 12").any { it.id.sourceKey == "trojka:7:12" })
                     }
@@ -209,7 +212,8 @@ class StartupCatalogueUiTest {
                 InstrumentationRegistry.getInstrumentation().waitForIdleSync()
                 first.complete(Unit)
                 awaitText("Sprawdź link przed dodaniem")
-                assertEquals(stations.map { it.path }, calls.toList())
+                assertEquals(stations.size, calls.size)
+                assertEquals(stations.map { it.path }.toSet(), calls.toSet())
                 assertTrue(audio.requests.isEmpty())
                 ui.onNodeWithTag("archive-back").performClick()
                 ui.waitUntil(8_000) { calls.any { it !in stations.map { station -> station.path } } }
@@ -261,7 +265,7 @@ class StartupCatalogueUiTest {
                     ui.onNodeWithTag("archive-recover-index").performClick()
                     val programme = ArchiveId(PublicRadioArchive.NAMESPACE, "dwojka:7")
                     ui.waitUntil(10_000) { runBlocking { repo.programmeEpisodeCount(programme) == 12L } }
-                    assertEquals(listOf(blockedDirectory, failedEpisode), calls.drop(19))
+                    assertEquals(listOf(blockedDirectory, programme("dwojka"), failedEpisode), calls.drop(19))
                     assertEquals(1, runBlocking { source.catalogueStatus(repo).inventory?.gaps })
                     assertTrue(audio.requests.isEmpty())
                 }

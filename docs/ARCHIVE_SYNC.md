@@ -18,8 +18,9 @@ installed. No verified external decoder trace was available for that report.
    deferred directories remain visible as partial and offer retry. App
    startup does not clear cached rows. Explicit recovery retries failed
    directories and any known episode gaps, even if another directory remains
-   unavailable; successful episode pages are retained unless existing publisher
-   reconciliation detects a changed listing. A cold Sharesheet link opens a local
+   unavailable. A structural tail failure revalidates only its own programme's
+   first page to detect shrinking totals or changed entry membership, leaving
+   unrelated successes untouched. A cold Sharesheet link opens a local
    preview instead; a link delivered during startup is preserved, and the
    episode phase waits until the preview is dismissed/confirmed. Merely
    opening a preview never starts an import or playback.

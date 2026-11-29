@@ -128,6 +128,14 @@ internal object PublicLedger {
             SELECT 1 FROM public_page p WHERE p.station=public_repair.station
             AND p.category=public_repair.category AND p.category!=0 AND p.$gap
         )""")
+        // A structural tail failure can mean the broadcaster shortened the listing.
+        // Confirm the current total exactly once via that programme's first page before
+        // retrying the tail. Preserve successful pages of all unrelated programmes and
+        // skip this extra read for transient failures such as a timeout.
+        db.execSQL("""UPDATE public_page SET outcome=NULL WHERE category!=0 AND page=1 AND outcome IN ('OK','LEGACY')
+            AND EXISTS (SELECT 1 FROM public_page tail WHERE tail.station=public_page.station
+                AND tail.category=public_page.category AND tail.page>1
+                AND tail.outcome IN ('INVALID_METADATA','COVERAGE_MISMATCH','REVISION_CHANGED'))""")
         db.execSQL("UPDATE public_page SET outcome=NULL WHERE category!=0 AND $gap")
     }
 
@@ -214,11 +222,18 @@ internal object PublicLedger {
                 // A repeat article on two different offsets is direct evidence of a moving page
                 // boundary, even when total stayed constant. Revisit earlier pages as well.
                 val ids = receipt.articles.distinct()
+                // An anchor being revalidated can change membership without changing its
+                // total or overlapping the old tail. These offset pages no longer form one
+                // coherent observation, even if each page would parse successfully alone.
+                val previousFirstPage = if (t.page == 1 && previousTotal != null) db.rawQuery(
+                    "SELECT article FROM public_seen WHERE station=? AND category=? AND page=1", key,
+                ).use { rows -> buildSet { while (rows.moveToNext()) add(rows.getString(0)) } } else emptySet()
+                val changedFirstPage = previousFirstPage.isNotEmpty() && previousFirstPage != ids.toSet()
                 val overlaps = ids.isNotEmpty() && db.rawQuery("""SELECT 1 FROM public_seen s
                     JOIN public_page p USING(station,category,page) WHERE s.station=? AND s.category=?
                     AND s.page!=? AND p.outcome='OK' AND s.article IN (${ids.joinToString(",") { "?" }})
                     LIMIT 1""",arrayOf(*key,t.page.toString(),*ids.toTypedArray())).use { it.moveToFirst() }
-                if (changed || overlaps || ids.size != receipt.articles.size) {
+                if (changed || changedFirstPage || overlaps || ids.size != receipt.articles.size) {
                     val attempts = db.rawQuery("SELECT attempts FROM public_repair WHERE station=? AND category=?",key).use {
                         if (it.moveToFirst()) it.getInt(0) else 0
                     }

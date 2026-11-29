@@ -113,10 +113,130 @@ class PublicLedgerTest {
                 assertEquals(1,retryDirectory.directoryGaps)
                 source.prepareEpisodeGaps(repo)
                 assertTrue(source.hasEpisodeWork(repo))
-                assertEquals(1,source.refreshEpisodes(repo).inventory?.gaps)
-                assertEquals(listOf("/chopin/audycje",targetPath),calls.drop(priorRequests))
+                repeat(2) { assertEquals(1,source.refreshEpisodes(repo).inventory?.gaps) }
+                assertEquals(listOf("/chopin/audycje",path("dwojka",755),targetPath),calls.drop(priorRequests))
                 assertEquals(22L,repo.programmeEpisodeCount(ArchiveId(source.namespace,"dwojka:755")))
                 assertFalse(source.hasEpisodeWork(repo))
+            }
+        } finally { context.deleteDatabase(name) }
+        Unit
+    }
+
+    @Test fun structuralTailGapRetiresOldOffsetAfterOneAffectedFirstPageShowsShrink() = runBlocking {
+        val name = "episode-gap-shrink-${UUID.randomUUID()}.db"
+        val calls = mutableListOf<String>()
+        val programme = path("dwojka",755)
+        var listingSize = 13
+        val source = PublicRadioArchive.withTransport(PublicCatalogueTransport { url,_ ->
+            calls += url
+            when {
+                url == "/chopin/audycje" || url == "$programme?page=2" -> "<html>missing listing</html>"
+                url == programme -> catalogue(url,listingSize)
+                else -> catalogue(url)
+            }
+        },sites,clock)
+        try {
+            ArchiveRepository(context,name,clock).use { repo ->
+                source.prepareDirectories(repo)
+                repeat(sites.size) { source.refreshDirectory(repo,newAttempt=false) }
+                repeat(100) { if (source.hasEpisodeWork(repo)) source.refreshEpisodes(repo) }
+                assertEquals(2,source.catalogueStatus(repo).inventory?.gaps)
+                val prior = calls.size
+                listingSize = 10
+                source.prepareDirectories(repo,gapsOnly=true)
+                source.refreshDirectory(repo,newAttempt=false)
+                source.prepareEpisodeGaps(repo)
+                source.refreshEpisodes(repo)
+                assertEquals(listOf("/chopin/audycje",programme),calls.drop(prior))
+                assertFalse(source.hasEpisodeWork(repo))
+                assertEquals(1,source.catalogueStatus(repo).inventory?.gaps)
+                val link=checkNotNull(source.previewLink("https://www.polskieradio.pl$programme"))
+                val status=source.programmeStatus(repo,link)
+                assertEquals(1,status.inventory?.expectedPages)
+                assertEquals(10,status.inventory?.reportedArticles)
+                assertEquals(10L,repo.programmeEpisodeCount(ArchiveId(source.namespace,"dwojka:755")))
+            }
+        } finally { context.deleteDatabase(name) }
+        Unit
+    }
+
+    @Test fun structuralGapConfirmsMigratedFirstPageBeforeRevisitingItsObsoleteTail() = runBlocking {
+        val name = "episode-gap-v4-shrink-${UUID.randomUUID()}.db"
+        val programme = path("dwojka",755)
+        val configured = sites.filter { it.id == "dwojka" }
+        val before = PublicRadioArchive.withTransport(PublicCatalogueTransport { url,_ ->
+            catalogue(url,13)
+        },configured,clock)
+        val link = checkNotNull(before.previewLink("https://www.polskieradio.pl$programme"))
+        try {
+            ArchiveRepository(context,name,clock).use { repo ->
+                repo.synchronize(before.linkSource(link),RefreshMode.OBSERVATIONAL,maxPages=1)
+            }
+            SQLiteDatabase.openDatabase(context.getDatabasePath(name).path,null,SQLiteDatabase.OPEN_READWRITE).use { db ->
+                for (table in listOf("public_directory_listing","public_seen","public_repair","public_page","public_lane")) {
+                    db.execSQL("DROP TABLE $table")
+                }
+                db.version=4
+            }
+            val calls = mutableListOf<String>()
+            val after = PublicRadioArchive.withTransport(PublicCatalogueTransport { url,_ ->
+                calls += url
+                if (url == "$programme?page=2") "<html>obsolete offset</html>" else catalogue(url,10)
+            },configured,clock)
+            ArchiveRepository(context,name,clock).use { repo ->
+                assertEquals(1,after.programmeStatus(repo,link).inventory?.legacyPages)
+                after.refreshEpisodes(repo)
+                assertEquals(listOf("$programme?page=2"),calls)
+                assertEquals(1,after.programmeStatus(repo,link).inventory?.gaps)
+                after.prepareEpisodeGaps(repo)
+                after.refreshEpisodes(repo)
+                // The explicit structural retry consults the migrated anchor first and
+                // sees that requesting the old offset again would be pointless.
+                assertEquals(listOf("$programme?page=2",programme),calls)
+                assertEquals(0,after.programmeStatus(repo,link).inventory?.legacyPages)
+                assertFalse(after.hasEpisodeWork(repo))
+            }
+        } finally { context.deleteDatabase(name) }
+        Unit
+    }
+
+    @Test fun changedFirstPageMembershipReconcilesTheSameTotalOnlyInItsOwnLane() = runBlocking {
+        val name = "episode-gap-disjoint-offsets-${UUID.randomUUID()}.db"
+        val target = path("dwojka",755)
+        val calls = mutableListOf<String>()
+        var changed = false
+        val source = PublicRadioArchive.withTransport(PublicCatalogueTransport { url,_ ->
+            calls += url
+            when {
+                url == "/chopin/audycje" || (url == "$target?page=3" && !changed) -> "<html>unresolved</html>"
+                url == target || url.startsWith("$target?page=") -> {
+                    val page = url.substringAfter("?page=","1").toInt()
+                    val start = (page-1)*10+1
+                    val rows = (start..minOf(start+9,23)).joinToString(",") {
+                        val id = it + if (changed) 100 else 0
+                        """{"articleId":$id,"title":"episode $id"}"""
+                    }
+                    document(url,"""{"antenna":"dwojka","categoryId":755,"total":23,"showName":"Programme","showEpisodes":[$rows]}""")
+                }
+                else -> catalogue(url)
+            }
+        },sites,clock)
+        try {
+            ArchiveRepository(context,name,clock).use { repo ->
+                source.prepareDirectories(repo)
+                repeat(sites.size) { source.refreshDirectory(repo,newAttempt=false) }
+                repeat(100) { if (source.hasEpisodeWork(repo)) source.refreshEpisodes(repo) }
+                assertEquals(20L,repo.programmeEpisodeCount(ArchiveId(source.namespace,"dwojka:755")))
+                assertEquals(2,source.catalogueStatus(repo).inventory?.gaps)
+                val prior = calls.size
+                changed = true
+                source.prepareEpisodeGaps(repo)
+                repeat(4) { if (source.hasEpisodeWork(repo)) source.refreshEpisodes(repo) }
+                assertEquals(listOf(target,"$target?page=2","$target?page=3"),calls.drop(prior))
+                assertFalse(source.hasEpisodeWork(repo))
+                assertEquals(1,source.catalogueStatus(repo).inventory?.gaps)
+                assertNotNull(repo.entry(EntryKey(EntryKind.EPISODE,ArchiveId(source.namespace,"dwojka:755:111"))))
+                assertNotNull(repo.entry(EntryKey(EntryKind.EPISODE,ArchiveId(source.namespace,"dwojka:755:11"))))
             }
         } finally { context.deleteDatabase(name) }
         Unit
