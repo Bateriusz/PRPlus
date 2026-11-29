@@ -23,7 +23,7 @@ class PublicRadioArchive private constructor(
     private val serial = Mutex()
     private val cached = mutableMapOf<PublicStationDirectory, PublicDirectoryPage>()
 
-    /** No requests occur until an app screen or caller explicitly asks for a bounded pass. */
+    /** Explicit recovery retrieves one bounded pass; launch uses the two bounded stage APIs below. */
     suspend fun refresh(
         repository: ArchiveRepository,
         maxPages: Int = 12,
@@ -32,6 +32,29 @@ class PublicRadioArchive private constructor(
         require(maxPages in 1..40)
         return advance(repository, null, maxPages, restart)
     }
+
+    /** Measures committed directory progress; the episode queue cannot be selected here. */
+    internal suspend fun refreshDirectory(repository: ArchiveRepository, newAttempt: Boolean): DirectoryObservation =
+        dispatch.withLock {
+            val now = clock.instant()
+            val before = repository.publicIndex { directoryObservation(directories.size, now) }
+            if (before.index.retryNotBefore?.isAfter(now) == true) return@withLock before
+            val ticket = repository.publicIndex {
+                choosePublicWork(directories, null, newAttempt, PublicWorkPartition.DIRECTORIES)
+            } ?: return@withLock before
+            check(ticket.category == 0)
+            val work = plannedSource(ticket)
+            val result = repository.synchronize(work, RefreshMode.OBSERVATIONAL, restart = true, maxPages = 1)
+            val view = repository.publicIndex { directoryObservation(directories.size, clock.instant()) }
+            if (result.failure == null || result.failure == SourceFailure.INVALID_METADATA) view
+            else view.copy(index = view.index.copy(failure = result.failure, retryNotBefore = result.retryNotBefore))
+        }
+
+    internal suspend fun refreshEpisodes(repository: ArchiveRepository): IndexStatus =
+        advance(repository, null, 1, false, PublicWorkPartition.EPISODES)
+
+    internal suspend fun hasEpisodeWork(repository: ArchiveRepository): Boolean =
+        repository.publicIndex { hasEpisodeWork() }
 
     /**
      * Import an exact, user-supplied publisher programme or episode link without
@@ -81,11 +104,12 @@ class PublicRadioArchive private constructor(
 
     private suspend fun advance(
         repository: ArchiveRepository, selected: PublicCatalogueLink?, maxPages: Int, restart: Boolean,
+        partition: PublicWorkPartition = PublicWorkPartition.ALL,
     ): IndexStatus = dispatch.withLock {
         val initial = repository.publicIndex { publicStatus(selected,clock.instant()) }
         if (initial.retryNotBefore?.isAfter(clock.instant()) == true) return@withLock initial
         repeat(maxPages) { i ->
-            val ticket = repository.publicIndex { choosePublicWork(directories, selected, i == 0 && restart) }
+            val ticket = repository.publicIndex { choosePublicWork(directories, selected, i == 0 && restart, partition) }
                 ?: return@withLock repository.publicIndex { publicStatus(selected,clock.instant()) }
             val work = plannedSource(ticket)
             val result = repository.synchronize(work, RefreshMode.OBSERVATIONAL, restart = true, maxPages = 1)

@@ -15,6 +15,17 @@ internal data class PublicPageReceipt(
 
 internal interface PlannedObservation : ScopedObservation { val ticket: PublicTicket; val receipt: PublicPageReceipt? }
 
+internal enum class PublicWorkPartition { ALL, DIRECTORIES, EPISODES }
+
+internal data class DirectoryObservation(
+    val index: IndexStatus,
+    val remaining: Int,
+    val refreshedStations: Int,
+    val refreshedProgrammes: Int,
+    val supplementalPending: Int,
+    val directoryGaps: Int,
+)
+
 /**
  * SQLite is the queue: no directory array indexes, in-memory checkpoints, or cursor chains.
  * Missing public_page rows have never been admitted; a NULL outcome is pending, OK is observed,
@@ -36,6 +47,9 @@ internal object PublicLedger {
         db.execSQL("CREATE INDEX IF NOT EXISTS public_article_page ON public_seen(station,category,article,page)")
         db.execSQL("""CREATE TABLE IF NOT EXISTS public_repair(station TEXT,category INTEGER,attempts INTEGER NOT NULL,
             PRIMARY KEY(station,category), FOREIGN KEY(station,category) REFERENCES public_lane(station,category))""")
+        db.execSQL("""CREATE TABLE IF NOT EXISTS public_directory_listing(
+            station TEXT NOT NULL, category INTEGER NOT NULL, supplemental INTEGER NOT NULL,
+            PRIMARY KEY(station,category))""")
         db.execSQL("CREATE INDEX IF NOT EXISTS public_queue ON public_page(outcome,(category!=0),page,station,category)")
         db.execSQL("CREATE INDEX IF NOT EXISTS public_selected ON public_page(station,category,outcome,page)")
     }
@@ -101,8 +115,16 @@ internal object PublicLedger {
         } else db.execSQL("UPDATE public_page SET outcome=NULL WHERE $where",args)
     }
 
-    fun choose(db: SQLiteDatabase, directories: List<PublicStationDirectory>, selected: PublicCatalogueLink?, restart: Boolean): PublicTicket? {
-        val where = if (selected == null) "1" else "p.station=? AND p.category=?"
+    fun choose(
+        db: SQLiteDatabase, directories: List<PublicStationDirectory>, selected: PublicCatalogueLink?, restart: Boolean,
+        partition: PublicWorkPartition = PublicWorkPartition.ALL,
+    ): PublicTicket? {
+        require(selected == null || partition == PublicWorkPartition.ALL)
+        val where = if (selected != null) "p.station=? AND p.category=?" else when (partition) {
+            PublicWorkPartition.ALL -> "1"
+            PublicWorkPartition.DIRECTORIES -> "p.category=0"
+            PublicWorkPartition.EPISODES -> "p.category!=0"
+        }
         val args = if (selected == null) emptyArray() else arrayOf(selected.station.id, selected.programme.category.toString())
         if (selected == null) {
             directories.forEach { admit(db,it.id,0,it.path) }
@@ -114,7 +136,13 @@ internal object PublicLedger {
                 return PublicTicket(selected.station, selected.programme.category, selected.programme.path, 1)
             }
         }
-        if (restart) reset(db, where.replace("p.",""), args)
+        if (restart) {
+            if (partition == PublicWorkPartition.DIRECTORIES) {
+                // A new foreground launch refreshes each supported directory once. Do
+                // not reset any episode ticket, stage or failure recovery checkpoint.
+                db.execSQL("UPDATE public_page SET outcome=NULL WHERE category=0")
+            } else reset(db, where.replace("p.",""), args)
+        }
         fun next(predicate: String): PublicTicket? = db.rawQuery("""SELECT p.station,p.category,l.path,p.page FROM public_page p
             JOIN public_lane l USING(station,category) WHERE $where AND $predicate
             ORDER BY (p.category!=0),p.page,p.station,p.category LIMIT 1""", args).use {
@@ -142,7 +170,11 @@ internal object PublicLedger {
             changedRoute(db,key)
         }
         if (receipt.gap == null) {
+            if (t.category == 0) db.delete("public_directory_listing", "station=?", arrayOf(t.station.id))
             for (programme in receipt.programmes) {
+                db.execSQL("INSERT INTO public_directory_listing VALUES(?,?,?)",
+                    arrayOf<Any>(t.station.id, programme.category, if (programme.title == null) 1 else 0))
+
                 val child = arrayOf(t.station.id, programme.category.toString())
                 admit(db,t.station.id,programme.category,programme.path)
                 // The current directory can publish a renamed route. Keep stable category identity
@@ -193,6 +225,26 @@ internal object PublicLedger {
         }
         db.execSQL("UPDATE public_page SET outcome=?, observed_at=? WHERE station=? AND category=? AND page=?",
             arrayOf<Any>(receipt.gap?.name ?: "OK", now.toEpochMilli(), *key, t.page))
+    }
+
+    /** Report one directory attempt, independent of its programme episode backlog. */
+    fun directoryObservation(db: SQLiteDatabase, index: IndexStatus, directoryCount: Int): DirectoryObservation {
+        val progress = db.rawQuery("""SELECT COUNT(CASE WHEN outcome='OK' THEN 1 END),
+            COUNT(CASE WHEN outcome IS NOT NULL AND outcome!='OK' THEN 1 END)
+            FROM public_page WHERE category=0""", null).use {
+            it.moveToFirst()
+            it.getInt(0) to it.getInt(1)
+        }
+        val listed = db.rawQuery("""SELECT COUNT(CASE WHEN l.supplemental=0 THEN 1 END),
+            COUNT(CASE WHEN l.supplemental=1 AND e.row_id IS NULL THEN 1 END)
+            FROM public_directory_listing l JOIN public_page p ON p.station=l.station AND p.category=0 AND p.outcome='OK'
+            LEFT JOIN archive_entry e ON e.source=? AND e.kind='PROGRAMME' AND e.source_id=l.station||':'||l.category""",
+            arrayOf(index.namespace.value)).use {
+            it.moveToFirst()
+            it.getInt(0) to it.getInt(1)
+        }
+        return DirectoryObservation(index, (directoryCount - progress.first - progress.second).coerceAtLeast(0),
+            progress.first, listed.first, listed.second, progress.second)
     }
 
     fun status(db: SQLiteDatabase, base: IndexStatus, selected: PublicCatalogueLink?): IndexStatus {

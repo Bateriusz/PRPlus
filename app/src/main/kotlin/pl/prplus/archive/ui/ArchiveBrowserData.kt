@@ -5,6 +5,7 @@ import pl.prplus.archive.catalog.ArchiveEntry
 import pl.prplus.archive.catalog.ArchiveId
 import pl.prplus.archive.catalog.ArchiveNamespace
 import pl.prplus.archive.catalog.ArchiveRepository
+import pl.prplus.archive.catalog.DirectoryObservation
 import pl.prplus.archive.catalog.EntryKey
 import pl.prplus.archive.catalog.EntryKind
 import pl.prplus.archive.catalog.Episode
@@ -50,6 +51,9 @@ internal interface ArchiveBrowserData : Closeable {
     suspend fun search(query: String, limit: Int): List<ArchiveRow>
     fun preview(raw: String): ArchiveLinkPreview?
     suspend fun refresh(restart: Boolean): IndexStatus
+    suspend fun refreshDirectory(newAttempt: Boolean): DirectoryObservation = error("No startup source")
+    suspend fun refreshEpisodes(): IndexStatus = refresh(restart = false)
+    suspend fun hasEpisodeWork(): Boolean = false
     suspend fun import(preview: ArchiveLinkPreview, restart: Boolean): ArchiveImport
     suspend fun refreshEpisode(episode: Episode): ArchiveImport? = null
     suspend fun importStatus(preview: ArchiveLinkPreview): IndexStatus? = null
@@ -61,7 +65,7 @@ internal class LocalArchiveBrowserData(
     private val repository: ArchiveRepository,
     private val public: PublicRadioArchive,
 ) : ArchiveBrowserData {
-    constructor(context: Context) : this(openAppArchive(context), PublicRadioArchive())
+    constructor(context: Context, public: PublicRadioArchive) : this(openAppArchive(context), public)
     override val namespace = PublicRadioArchive.NAMESPACE
 
     override suspend fun status(): IndexStatus = public.catalogueStatus(repository)
@@ -79,6 +83,10 @@ internal class LocalArchiveBrowserData(
 
     override suspend fun refresh(restart: Boolean): IndexStatus =
         public.refresh(repository, maxPages = 1, restart = restart)
+
+    override suspend fun refreshDirectory(newAttempt: Boolean): DirectoryObservation = public.refreshDirectory(repository, newAttempt)
+    override suspend fun refreshEpisodes(): IndexStatus = public.refreshEpisodes(repository)
+    override suspend fun hasEpisodeWork(): Boolean = public.hasEpisodeWork(repository)
 
     override suspend fun import(preview: ArchiveLinkPreview, restart: Boolean): ArchiveImport {
         val link = requireNotNull(public.previewLink(preview.url))

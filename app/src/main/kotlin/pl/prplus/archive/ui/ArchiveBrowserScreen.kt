@@ -93,6 +93,12 @@ internal fun ArchiveBrowserScreen(
     setAppearance: (Appearance) -> Unit = {},
 ) {
     val state by model.state.collectAsState()
+    val startup = state.startup
+    if (startup != null) {
+        ArchiveStartupScreen(startup, model::pauseNetworkWork)
+        return
+    }
+    LaunchedEffect(state.contentReady, state.work, state.route) { model.browseUiVisible() }
     val holder = rememberSaveableStateHolder()
     val recentScrollKeys = rememberSaveable { arrayListOf<String>() }
     val player = playback?.state?.collectAsState()?.value ?: ArchivePlayerState()
@@ -301,7 +307,7 @@ internal fun ArchiveBrowserScreen(
                             val progressText = stringResource(message, state.progress)
                             Text(
                                 progressText,
-                                Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                                Modifier.testTag("archive-catalogue-progress").semantics { liveRegion = LiveRegionMode.Polite },
                             )
                             TextButton(model::pauseNetworkWork, Modifier.heightIn(min = 48.dp)) {
                                 Text(stringResource(R.string.archive_stop))
@@ -348,7 +354,7 @@ internal fun ArchiveBrowserScreen(
                                     openPlayer = { fullPlayer = true },
                                 )
                                 if (!row.hasMp3 && row.canCheckDetail) {
-                                    FilledTonalButton(model::checkEpisode, enabled = state.work == null,
+                                    FilledTonalButton(model::checkEpisode, enabled = state.work != ArchiveWork.IMPORT,
                                         modifier = Modifier.heightIn(min = 48.dp).testTag("episode-check-source")) {
                                         Text(stringResource(R.string.archive_check_detail))
                                     }
@@ -573,12 +579,18 @@ private fun IndexCard(state: ArchiveBrowserState, model: ArchiveBrowserModel, co
                 SourceError(status)
             }
             if (state.workError) Text(stringResource(R.string.archive_work_error), color = MaterialTheme.colorScheme.error)
-            FilledTonalButton(model::discover, Modifier.fillMaxWidth().heightIn(min = 48.dp), enabled = state.work == null) {
-                Text(stringResource(when {
-                    status?.failure != null || state.workError -> R.string.archive_retry
-                    status?.checkpoint != null -> R.string.archive_continue
-                    else -> R.string.archive_discover
-                }))
+            if (state.startupRecovery) Text(stringResource(R.string.archive_startup_partial))
+            val retry = status?.failure != null || state.workError || state.startupRecovery ||
+                (status?.skippedListings ?: 0) > 0
+            val pending = status?.checkpoint != null || state.discoveryPaused
+            if (state.work == null && (retry || pending || state.route != ArchiveRoute.Home)) {
+                FilledTonalButton(model::discover, Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("archive-recover-index")) {
+                    Text(stringResource(when {
+                        retry -> R.string.archive_retry
+                        pending -> R.string.archive_continue
+                        else -> R.string.archive_discover
+                    }))
+                }
             }
         }
     }
@@ -753,7 +765,7 @@ private fun ImportForm(state: ArchiveBrowserState, model: ArchiveBrowserModel) {
         if (state.importError) Text(stringResource(R.string.archive_link_not_added), color = MaterialTheme.colorScheme.error)
         Button(
             model::confirmImport, Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("confirm-link"),
-            enabled = state.work == null,
+            enabled = state.work != ArchiveWork.IMPORT,
         ) {
             Text(stringResource(if (state.importError || state.importStatus?.failure != null) R.string.archive_retry else R.string.archive_link_confirm))
         }

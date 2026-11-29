@@ -34,6 +34,13 @@
     <string name="archive_no_freshness">Nie sprawdzono jeszcze publicznego źródła.</string>
     <string name="archive_skipped">Pominięte niedostępne strony w tym przebiegu: %1$d.</string>
     <string name="archive_loading">Wczytywanie zapisanego katalogu…</string>
+    <string name="archive_startup_heading">Indeksowanie publicznego katalogu</string>
+    <string name="archive_startup_stations">Zaindeksowane anteny: %1$d</string>
+    <string name="archive_startup_programmes">Zaindeksowane audycje: %1$d</string>
+    <string name="archive_startup_retained">Zachowane wcześniej: %1$d anten, %2$d audycji i %3$d odcinków.</string>
+    <string name="archive_startup_supplemental">Audycje archiwalne do potwierdzenia podczas indeksowania odcinków: %1$d.</string>
+    <string name="archive_startup_skip">Przejdź do zapisanego katalogu</string>
+    <string name="archive_startup_partial">Nie wszystkie anteny udało się odświeżyć przy uruchomieniu. Możesz przeglądać zapisany katalog i spróbować ponownie.</string>
     <string name="archive_discover">Indeksuj publiczny katalog</string>
     <string name="archive_continue">Kontynuuj indeksowanie</string>
     <string name="archive_fetch_programme">Wczytaj odcinki tej audycji</string>

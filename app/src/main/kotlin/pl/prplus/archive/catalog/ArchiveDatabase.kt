@@ -37,7 +37,7 @@ private fun ArchiveNamespace.syncKey(scope: String?): String =
 internal class InvalidPage(val failure: SourceFailure) : Exception()
 
 internal class ArchiveDatabase(context: Context, name: String?) :
-    SQLiteOpenHelper(context.applicationContext, name, null, 6) {
+    SQLiteOpenHelper(context.applicationContext, name, null, 7) {
 
     override fun onConfigure(db: SQLiteDatabase) {
         db.setForeignKeyConstraintsEnabled(true)
@@ -132,7 +132,7 @@ internal class ArchiveDatabase(context: Context, name: String?) :
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        check(oldVersion in 1..5 && newVersion == 6)
+        check(oldVersion in 1..6 && newVersion == 7)
         if (oldVersion == 1) {
             db.execSQL("ALTER TABLE archive_sync ADD COLUMN skipped_listings INTEGER NOT NULL DEFAULT 0")
             db.execSQL("ALTER TABLE archive_sync ADD COLUMN last_observed_at INTEGER")
@@ -425,8 +425,17 @@ internal class ArchiveDatabase(context: Context, name: String?) :
             throw InvalidPage(SourceFailure.INVALID_METADATA)
         }
 
-    internal fun choosePublicWork(directories: List<PublicStationDirectory>, selected: PublicCatalogueLink?, retryGaps: Boolean): PublicTicket? =
-        transaction { PublicLedger.choose(it, directories, selected, retryGaps) }
+    internal fun choosePublicWork(
+        directories: List<PublicStationDirectory>, selected: PublicCatalogueLink?, restart: Boolean,
+        partition: PublicWorkPartition = PublicWorkPartition.ALL,
+    ): PublicTicket? = transaction { PublicLedger.choose(it, directories, selected, restart, partition) }
+
+    internal fun directoryObservation(directoryCount: Int, now: Instant): DirectoryObservation =
+        transaction { db -> PublicLedger.directoryObservation(db, publicStatus(null, now), directoryCount) }
+
+    internal fun hasEpisodeWork(): Boolean = readableDatabase.rawQuery(
+        "SELECT 1 FROM public_page WHERE category!=0 AND (outcome IS NULL OR outcome='LEGACY') LIMIT 1", null,
+    ).use { it.moveToFirst() }
 
     internal fun publicProgrammePath(id: ArchiveId): String? {
         if (id.namespace != PublicRadioArchive.NAMESPACE) return null
