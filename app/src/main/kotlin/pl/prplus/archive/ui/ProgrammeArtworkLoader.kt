@@ -49,16 +49,22 @@ internal class ProgrammeArtworkCache(
         val key = if (brand != null) reference else url
         // LruCache operations are synchronized internally. Hits never wait on HTTP;
         // a miss shares one of two bounded lanes and rechecks once it acquires it.
-        // Classify the resolved URL, not the input token: aliases coalesce too.
+        // In the legacy/raw-only cache aliases coalesce by URL; in the branded
+        // cache a programme alias stays in the programme lane.
         pictures.get(key)?.let { return it }
         if (coolingDown(key)) return null
-        val lane = if (PublicStationLogos.isAssetUrl(url)) stations else programmes
+        val lane = if (PublicStationLogos.url(reference) != null ||
+            (stationFetch == null && PublicStationLogos.isAssetUrl(url))) stations else programmes
         return lane.withLock {
             pictures.get(key)?.let { return@withLock it }
             if (coolingDown(key)) return@withLock null
-            val bitmap = try {
-                (if (brand != null) stationFetch?.invoke(brand) else null) ?: fetch(url)
-            }
+            val branded = if (brand != null) try {
+                stationFetch?.invoke(brand)
+            } catch (cancelled: CancellationException) { throw cancelled }
+              catch (_: IOException) { null }
+              catch (_: RuntimeException) { null }
+            else null
+            val bitmap = branded ?: try { fetch(url) }
             catch (cancelled: CancellationException) { throw cancelled }
             catch (_: IOException) { null }
             catch (_: IllegalArgumentException) { null }
@@ -97,8 +103,12 @@ internal object ProgrammeArtworkLoader {
         withContext(Dispatchers.Default) {
             val brand = PublicStationBranding.resolve(key) { url, css ->
                 val allowed = if (css) setOf("text/css") else setOf("text/html", "application/xhtml+xml")
-                get(url, if (css) "text/css" else "text/html", if (css) CSS_BYTES else PAGE_BYTES, allowed)
-                    ?.bytes?.toString(Charsets.UTF_8)
+                // An unavailable stylesheet must not use the whole station
+                // budget before the known primary image can be fetched.
+                withTimeoutOrNull(if (css) 2_500L else 5_000L) {
+                    get(url, if (css) "text/css" else "text/html", if (css) CSS_BYTES else PAGE_BYTES, allowed)
+                        ?.bytes?.toString(Charsets.UTF_8)
+                }
             } ?: return@withContext null
             val bitmap = when (val logo = brand.logo) {
                 is StationLogoSource.InlineSvg -> SafeStationSvg.render(logo.xml)
@@ -112,7 +122,8 @@ internal object ProgrammeArtworkLoader {
                     } else decodeRaster(payload.bytes)
                 }
             } ?: return@withContext null
-            composeStationBrand(bitmap, brand.backgroundArgb)
+            try { composeStationBrand(bitmap, brand.backgroundArgb) }
+            finally { bitmap.recycle() }
         }
     }
 

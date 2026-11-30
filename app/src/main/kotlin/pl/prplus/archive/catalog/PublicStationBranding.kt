@@ -21,12 +21,12 @@ internal object PublicStationBranding {
         "trojka" to Profile("https://trojka.polskieradio.pl/",
             "header nav li.bg-trojka > a[href=\"/\"]", listOf("li.bg-trojka"), listOf("bg-trojka")),
         "dwojka" to Profile("https://www.polskieradio.pl/8,Dwojka",
-            "body.dwojka #onAirModern[data-antenna-id=2] .audition-program .logo",
+            "body.dwojka #onAirModern[data-antenna-id=\"2\"] .audition-program .logo",
             listOf(".logo-wrapper", ".audition-program", "#onAirModern"),
             listOf("audition-program", "#onAirModern", "antenna-id-2"),
             "https://static.prsa.pl/b1d62fd1-7370-4c78-8a71-2e2cd153e547.file"),
         "czworka" to Profile("https://www.polskieradio.pl/10,Czworka",
-            "body.czworka .sticky-menu-wrapper a.sticky-menu-content__logo[title=Czwórka]",
+            "body.czworka .sticky-menu-wrapper a.sticky-menu-content__logo[title=\"Czwórka\"]",
             listOf(".sticky-menu-wrapper", ".czworka-v2-custom-menu"), listOf("sticky-menu", "czworka-v2-custom-menu"),
             "https://static.prsa.pl/App_Themes/_Czworka_v2/assets/images/logotyp_poziomy.eps.svg"),
     )
@@ -56,11 +56,14 @@ internal object PublicStationBranding {
     /** One admitted homepage, up to three admitted CSS files. The caller also bounds total time/bytes. */
     suspend fun resolve(key: String, read: suspend (url: String, css: Boolean) -> String?): StationBranding? {
         val p = profiles[key] ?: return null
-        val html = read(p.page, false) ?: return null
-        if (html.length > 4 * 1024 * 1024) return null
+        fun observedPrimary(): StationBranding? = p.primaryFallback?.let {
+            StationBranding(StationLogoSource.ImageUrl(it), defaultBackground(key)!!)
+        }
+        val html = read(p.page, false) ?: return observedPrimary()
+        if (html.length > 4 * 1024 * 1024) return observedPrimary()
         val document = Jsoup.parse(html, p.page)
         document.outputSettings().prettyPrint(false)
-        val target = document.select(p.logo).singleOrNull() ?: return null
+        val target = document.select(p.logo).singleOrNull() ?: return observedPrimary()
         val svg = target.select("svg[aria-label=logo]").singleOrNull()?.outerHtml()
             ?.takeIf { it.length in 1..256 * 1024 }
         val img = target.select("img[src]").singleOrNull()?.attr("src")?.let { imageUrl(it, p.page, p) }
@@ -77,7 +80,7 @@ internal object PublicStationBranding {
             if (img != null) return StationLogoSource.ImageUrl(img)
             val declaration = property(target, rules, listOf("background-image", "background"), p.markers)
                 ?: return null
-            val match = urlValue.find(declaration.value) ?: return null
+            val match = urlValue.findAll(declaration.value).take(2).singleOrNull() ?: return null
             val raw = match.groupValues.drop(1).firstOrNull(String::isNotEmpty) ?: return null
             return imageUrl(raw, declaration.base.ifEmpty { p.page }, p)?.let { StationLogoSource.ImageUrl(it) }
         }

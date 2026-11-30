@@ -83,6 +83,24 @@ class PublicStationBrandingTest {
         assertEquals(listOf(jedynka), calls)
     }
 
+    @Test fun knownLegacyAssetsSurviveUnavailableHomepageAndOtherStationsStayScoped() = runBlocking {
+        val missing = PublicStationBranding.resolve("dwojka") { url, css ->
+            assertEquals(dwojka, url); assertFalse(css); null
+        }
+        assertEquals(StationLogoSource.ImageUrl(dwImage), missing!!.logo)
+        assertEquals(0xff009e61.toInt(), missing.backgroundArgb)
+        assertNull(PublicStationBranding.resolve("jedynka") { _, _ -> null })
+    }
+
+    @Test fun scopedImageCanReplaceInlineSvgWithoutAdmittingUnknownHosts() = runBlocking {
+        val img = jedynka + "_next/static/media/station.123.png"
+        val actual = PublicStationBranding.resolve("jedynka") { _, _ ->
+            """<header><nav><li class="bg-orange" style="background-color:#f68e1e"><a href="/"><img src="/_next/static/media/station.123.png"></a></li></nav></header>"""
+        }
+        assertEquals(StationLogoSource.ImageUrl(img), actual!!.logo)
+        assertEquals(0xfff68e1e.toInt(), actual.backgroundArgb)
+    }
+
     @Test fun previouslyObservedLegacyAssetAndColorSurviveMissingCss() = runBlocking {
         val brand = PublicStationBranding.resolve("czworka") { _, css ->
             if (css) null else """<body class="czworka"><div class="sticky-menu-wrapper"><a class="sticky-menu-content__logo" title="Czwórka"></a></div></body>"""

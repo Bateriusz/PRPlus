@@ -40,6 +40,25 @@ class ProgrammeArtworkCacheTest {
         assertEquals(1, rawCalls)
     }
 
+    @Test fun failingStationResolverStillUsesAndCachesTheOriginalLogo() = runBlocking {
+        val station = requireNotNull(PublicStationLogos.reference(ArchiveId(PublicRadioArchive.NAMESPACE, "czworka")))
+        val raw = Bitmap.createBitmap(10, 5, Bitmap.Config.ARGB_8888)
+        var stationCalls = 0
+        var rawCalls = 0
+        val cache = ProgrammeArtworkCache(stationFetch = {
+            stationCalls++
+            throw IllegalArgumentException("Unrecognized SVG")
+        }) {
+            assertEquals(PublicStationLogos.url(station), it)
+            rawCalls++
+            raw
+        }
+        assertSame(raw, cache.load(station))
+        assertSame(raw, cache.load(station))
+        assertEquals(1, stationCalls)
+        assertEquals(1, rawCalls)
+    }
+
     @Test fun slowStationDoesNotBlockProgrammeHitsMissesOrCoalescing() = runBlocking {
         val station = requireNotNull(PublicStationLogos.reference(ArchiveId(PublicRadioArchive.NAMESPACE, "trojka")))
         val stationUrl = requireNotNull(PublicStationLogos.url(station))

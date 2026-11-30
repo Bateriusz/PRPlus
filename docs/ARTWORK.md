@@ -69,7 +69,9 @@ limited to simple scoped selectors; unknown layouts/styles use the observed
 fallback, not an arbitrary picture. Never execute scripts or load a WebView.
 HTML and CSS are bounded (4 MiB / 2 MiB), SVG 256 KiB; the existing cancellable
 HTTP client disables redirects, cookies and credentials. A station-resolution
-attempt has a 12-second budget. SafeStationSvg renders a bounded, static subset
+attempt has a 12-second budget, with shorter per-page/CSS deadlines. If the
+legacy homepage or stylesheet fails, the independently observed primary
+asset is tried before the older shared-menu mark. SafeStationSvg renders a bounded, static subset
 of SVG paths and common shapes/solid fills with Compose PathParser and Android
 Canvas; unsupported markup, external references and active content are
 rejected. If a new logo or its format cannot be resolved, use the existing
