@@ -7,7 +7,6 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSourceException
-import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
@@ -25,7 +24,8 @@ import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import okhttp3.Response
 import java.io.IOException
-import java.net.SocketTimeoutException
+import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
 import java.util.concurrent.atomic.AtomicReference
 
 internal enum class PlaybackIssue { CONNECTION, TIMEOUT, UNAVAILABLE, UNSUPPORTED, BLOCKED, NO_SEEK, OTHER }
@@ -33,9 +33,10 @@ internal enum class PlaybackIssue { CONNECTION, TIMEOUT, UNAVAILABLE, UNSUPPORTE
 @OptIn(UnstableApi::class)
 internal class Mp3Fault(
     val issue: PlaybackIssue,
-    httpCode: Int? = null,
+    val httpCode: Int? = null,
     // Only caller-controlled buckets, never raw headers, redirect targets or URLs.
     mime: String? = null,
+    val retryAfterMs: Long? = null,
 ) : DataSourceException(
     if (httpCode == null) issue.name else "${issue.name} http=$httpCode mime=$mime",
     when (issue) {
@@ -61,7 +62,11 @@ internal object ArchiveMediaOrigin {
 /** Each ProgressiveMediaSource owns independent seek capability for its exact HTTP representation. */
 @OptIn(UnstableApi::class)
 internal class ArchiveMp3Source(private val client: OkHttpClient = productionHttp) {
-    fun create(item: MediaItem, allowSeek: Boolean = true): ProgressiveMediaSource {
+    fun create(
+        item: MediaItem,
+        allowSeek: Boolean = true,
+        retryAllowed: () -> Boolean = { true },
+    ): ProgressiveMediaSource {
         // Opening at byte zero with a Range request proves real server support.
         var seekableResponse = false
         val sourceClient = client.newBuilder()
@@ -69,7 +74,7 @@ internal class ArchiveMp3Source(private val client: OkHttpClient = productionHtt
             .build()
         val http = OkHttpDataSource.Factory(sourceClient).setUserAgent("PRPlus/0.1 (Android archive player)")
         return ProgressiveMediaSource.Factory(
-            DataSource.Factory { checkedMediaStream(http.createDataSource()) },
+            DataSource.Factory { RecoveringArchiveDataSource(http.createDataSource(), { allowSeek && seekableResponse }, retryAllowed) },
             ExtractorsFactory {
                 val mp3 = Mp3Extractor(Mp3Extractor.FLAG_ENABLE_CONSTANT_BITRATE_SEEKING)
                 arrayOf(object : Extractor by mp3 {
@@ -82,38 +87,15 @@ internal class ArchiveMp3Source(private val client: OkHttpClient = productionHtt
                     }
                 })
             },
-        ).setLoadErrorHandlingPolicy(explicitRetryOnly)
+        ).setLoadErrorHandlingPolicy(noLoaderReplay)
             .setContinueLoadingCheckIntervalBytes(64 * 1024)
             .createMediaSource(item)
     }
 
-    private fun checkedMediaStream(delegate: DataSource): DataSource = object : DataSource by delegate {
-        override fun open(dataSpec: DataSpec): Long = sanitized { delegate.open(dataSpec) }
-        override fun read(buffer: ByteArray, offset: Int, length: Int): Int =
-            sanitized { delegate.read(buffer, offset, length) }
-
-        override fun close() = sanitized { delegate.close() }
-
-        private inline fun <T> sanitized(block: () -> T): T = try {
-            block()
-        } catch (error: IOException) {
-            // ExoPlayer serializes the top-level DataSource error code across the session.
-            // Never forward a network exception with an origin URL or raw response.
-            var detail: Throwable? = error
-            repeat(8) {
-                val current = detail ?: return@repeat
-                if (current is Mp3Fault) throw current
-                if (current is SocketTimeoutException) throw Mp3Fault(PlaybackIssue.TIMEOUT)
-                detail = current.cause
-            }
-            throw Mp3Fault(PlaybackIssue.CONNECTION)
-        }
-    }
-
     companion object {
-        // A minimum retry count of zero alone only controls when errors surface.
-        // TIME_UNSET prevents the progressive loader from starting another request.
-        private val explicitRetryOnly = object : DefaultLoadErrorHandlingPolicy(0) {
+        // Recovery is handled inside one DataSource read/open, preserving extractor
+        // state and buffered samples. Never multiply attempts via loader replays.
+        private val noLoaderReplay = object : DefaultLoadErrorHandlingPolicy(0) {
             override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long = C.TIME_UNSET
         }
 
@@ -127,7 +109,8 @@ internal class ArchiveMp3Source(private val client: OkHttpClient = productionHtt
             // Stop OkHttp's special implicit `503 Retry-After: 0` replay.
             .addNetworkInterceptor { chain ->
                 val response = chain.proceed(chain.request())
-                if (response.code == 503) response.newBuilder().removeHeader("Retry-After").build()
+                if (response.code == 503 && response.header("Retry-After")?.trim()?.toLongOrNull() == 0L)
+                    response.newBuilder().removeHeader("Retry-After").build()
                 else response
             }
 
@@ -162,10 +145,8 @@ internal class ArchiveMediaRequests(
         repeat(MAX_REDIRECTS + 1) { hop ->
             val response = try {
                 chain.proceed(request)
-            } catch (_: SocketTimeoutException) {
-                throw Mp3Fault(PlaybackIssue.TIMEOUT)
-            } catch (_: IOException) {
-                throw Mp3Fault(PlaybackIssue.CONNECTION)
+            } catch (error: IOException) {
+                throw archiveNetworkFault(error)
             }
             if (response.code in redirectCodes) {
                 val location = response.headers.values("Location").singleOrNull()
@@ -186,7 +167,9 @@ internal class ArchiveMediaRequests(
                     response.code == 404 || response.code == 410 -> PlaybackIssue.UNAVAILABLE
                     response.code in setOf(401, 403) -> PlaybackIssue.BLOCKED
                     response.code == 416 -> PlaybackIssue.NO_SEEK
-                    response.code !in setOf(200, 206) -> PlaybackIssue.CONNECTION
+                    response.code in transientStatuses -> PlaybackIssue.CONNECTION
+                    response.code in 400..499 -> PlaybackIssue.UNAVAILABLE
+                    response.code !in setOf(200, 206) -> PlaybackIssue.OTHER
                     response.code == 206 && variant == null -> PlaybackIssue.NO_SEEK
                     range.first > 0 && response.code != 206 -> PlaybackIssue.NO_SEEK
                     type != null && type !in mp3Types -> PlaybackIssue.UNSUPPORTED
@@ -242,11 +225,13 @@ internal class ArchiveMediaRequests(
             "text/html", "application/json" -> declared
             else -> "other"
         }
-        throw Mp3Fault(issue, response.code, bucket)
+        val retryAfter = if (response.code in transientStatuses) retryAfterDelayMs(response.header("Retry-After")) else null
+        throw Mp3Fault(issue, response.code, bucket, retryAfter)
     }
 
     private companion object {
         const val MAX_REDIRECTS = 2
+        val transientStatuses = setOf(408, 429, 500, 502, 503, 504)
         val redirectCodes = setOf(301, 302, 303, 307, 308)
         val mp3Types = setOf("audio/mpeg", "audio/mp3", "audio/x-mp3", "application/octet-stream")
     }

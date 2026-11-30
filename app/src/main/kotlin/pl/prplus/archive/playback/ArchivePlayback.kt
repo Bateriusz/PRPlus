@@ -3,6 +3,7 @@ package pl.prplus.archive.playback
 import android.app.PendingIntent
 import android.content.Intent
 import android.os.Bundle
+import android.util.Log
 import androidx.annotation.OptIn
 import androidx.core.net.toUri
 import androidx.media3.common.AudioAttributes
@@ -14,6 +15,7 @@ import androidx.media3.common.MimeTypes
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import androidx.media3.session.SessionCommand
@@ -52,6 +54,7 @@ class ArchivePlaybackService : MediaSessionService() {
     private var pendingSelection: PlaySelection? = null
     private var beforeCatalogueLookup: suspend (ArchiveId) -> Unit = {}
     private var tryRanges = true
+    @Volatile private var recoverPlayback = false
     private var onServiceDestroyed: () -> Unit = {}
 
     override fun onCreate() {
@@ -61,9 +64,26 @@ class ArchivePlaybackService : MediaSessionService() {
         setForegroundServiceTimeoutMs(30_000L)
         repository = openAppArchive(applicationContext)
         player = ExoPlayer.Builder(this)
+            .setLoadControl(DefaultLoadControl.Builder()
+                .setBufferDurationsMs(60_000, 120_000, 1_500, 3_500)
+                .setTargetBufferBytes(8 * 1024 * 1024)
+                .setPrioritizeTimeOverSizeThresholds(false)
+                .build())
             .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(), true)
             .setHandleAudioBecomingNoisy(true)
             .build()
+        player.addListener(object : Player.Listener {
+            override fun onEvents(player: Player, events: Player.Events) {
+                // Loader-thread recovery never issues play/prepare commands. Pause
+                // and focus suppression suspend new reconnects until play is intended.
+                recoverPlayback = player.playWhenReady &&
+                    player.playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_NONE
+                if (events.contains(Player.EVENT_PLAYBACK_STATE_CHANGED) || events.contains(Player.EVENT_PLAYER_ERROR)) {
+                    Log.i("PRPlusPlayback", "state=${player.playbackState} positionMs=${player.currentPosition} " +
+                        "bufferedMs=${player.totalBufferedDuration} error=${player.playerError?.errorCode}")
+                }
+            }
+        })
         library = try { openAppLibrary(applicationContext) } catch (_: Exception) { null }
         recorder = library?.let { store ->
             ListeningRecorder(player, store) { notice ->
@@ -92,6 +112,7 @@ class ArchivePlaybackService : MediaSessionService() {
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
 
     override fun onDestroy() {
+        recoverPlayback = false
         scope.cancel()
         cancelPendingSelection()
         recorder?.release()
@@ -193,10 +214,10 @@ class ArchivePlaybackService : MediaSessionService() {
                                     .setMediaType(MediaMetadata.MEDIA_TYPE_PODCAST_EPISODE)
                                     .setIsPlayable(true).build(),
                             ).build()
-                        player.setMediaSource(source.create(item))
+                        player.setMediaSource(source.create(item, retryAllowed = { recoverPlayback }))
                         player.prepare()
                     } else if (ended || ticket?.revoked == true) {
-                        player.setMediaSource(source.create(checkNotNull(current), allowSeek = tryRanges))
+                        player.setMediaSource(source.create(checkNotNull(current), allowSeek = tryRanges, retryAllowed = { recoverPlayback }))
                         player.prepare()
                     } else if (player.playerError != null) {
                         restartFailedItem()
@@ -245,7 +266,7 @@ class ArchivePlaybackService : MediaSessionService() {
         if (player.playerError?.playbackIssue() == PlaybackIssue.NO_SEEK) {
             tryRanges = false
             recorder?.restartSequential()
-            player.setMediaSource(source.create(current, allowSeek = tryRanges))
+            player.setMediaSource(source.create(current, allowSeek = tryRanges, retryAllowed = { recoverPlayback }))
         }
         player.prepare()
     }
