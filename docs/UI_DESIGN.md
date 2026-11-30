@@ -88,3 +88,16 @@ tap targets and navigation/IME bounds, including the pinned emulator's navigatio
 modes and larger font. Check artifact provenance for the exact tested SHA,
 device log for API and resolution, and the individual JUnit outcome; these
 screenshots do not prove physical-device ergonomics.
+
+## PRP-14 cover geometry
+
+Regular programme and episode covers share an inset-adjusted viewport token:
+`(viewport * .43).coerceIn(118.dp, 180.dp) - 16.dp` (the original carousel tile
+minus its two 8 dp padding edges). An exceptional narrow-window cap leaves room
+for list padding. The programme header, episode rows/details, regular personal
+and featured cards, shelves and full player use that same frame. Narrow/large-font
+rows stack rather than squeezing the cover and title. Episode detail and full
+player covers are horizontally centred. Published images retain Fit and the
+original fallback/source policy; station marks and the 43 dp mini-player remain
+compact. The published-artwork UI test measures actual reference/row/detail/player
+bounds and captures screenshots; a narrow large-font layout test checks stacking.

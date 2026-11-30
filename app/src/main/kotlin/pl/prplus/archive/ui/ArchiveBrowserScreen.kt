@@ -196,278 +196,278 @@ internal fun ArchiveBrowserScreen(
             recentScrollKeys.add(scrollKey)
             while (recentScrollKeys.size > 64) holder.removeState(recentScrollKeys.removeAt(0))
         }
-        ArchiveCoverViewport {
-            holder.SaveableStateProvider(scrollKey) {
-                // Horizontal viewports belong to the retained route, not to a
-                // virtualized vertical item's shorter composition lifetime.
-                val rails = when (state.route) {
-                    ArchiveRoute.Home -> mapOf(
-                        "chips" to rememberLazyListState(),
-                        "resume" to rememberLazyListState(),
-                        "programmes" to rememberLazyListState(),
-                        "favourites" to rememberLazyListState(),
-                    )
-                    ArchiveRoute.Catalogue -> mapOf(
-                        "chips" to rememberLazyListState(),
-                        "catalogue" to key(state.catalogStation) { rememberLazyListState() },
-                    )
-                    else -> emptyMap()
+        holder.SaveableStateProvider(scrollKey) {
+            // Horizontal viewports belong to the retained route, not to a
+            // virtualized vertical item's shorter composition lifetime.
+            val rails = when (state.route) {
+                ArchiveRoute.Home -> mapOf(
+                    "chips" to rememberLazyListState(),
+                    "resume" to rememberLazyListState(),
+                    "programmes" to rememberLazyListState(),
+                    "favourites" to rememberLazyListState(),
+                )
+                ArchiveRoute.Catalogue -> mapOf(
+                    "chips" to rememberLazyListState(),
+                    "catalogue" to key(state.catalogStation) { rememberLazyListState() },
+                )
+                else -> emptyMap()
+            }
+            val layout = ArchiveListSlots().apply {
+                item("top-space") { Column(Modifier.padding(top = 2.dp)) {} }
+                if (state.route == ArchiveRoute.Home) {
+                    item("home-intro") {
+                        Body {
+                            Text(stringResource(R.string.archive_home_eyebrow),
+                                color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold)
+                            Text(stringResource(R.string.archive_home_intro), Modifier.semantics { heading() },
+                                style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                            Text(stringResource(R.string.unofficial_notice), style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                    if (state.rows.isNotEmpty()) item("home-station-chips") {
+                        StationChips(state.rows, rails.getValue("chips")) { station -> station?.let(model::open) }
+                    }
+                    if (state.shelves.programmes.isNotEmpty()) item("home-programmes") {
+                        ArtworkShelf(
+                            stringResource(R.string.archive_programmes), "programmes", rails.getValue("programmes"),
+                            state.shelves.programmes.map { it.tile(model, it.station) },
+                        )
+                    }
+                    item("home-tools") {
+                        Body {
+                            LinkAction(model)
+                            LibraryError(state, model)
+                        }
+                    }
+                    if (state.shelves.continued.isNotEmpty()) item("home-resume") {
+                        ArtworkShelf(
+                            stringResource(R.string.archive_continue_listening), "resume", rails.getValue("resume"),
+                            state.shelves.continued.mapNotNull { personal ->
+                                personal.linked?.let { row ->
+                                    row.tile(model, personal.history?.let { formatDuration(it.positionMs / 1000) })
+                                }
+                            },
+                        )
+                    }
+                    if (state.shelves.favourites.isNotEmpty()) item("home-favourites") {
+                        ArtworkShelf(
+                            stringResource(R.string.library_favourites), "favourites", rails.getValue("favourites"),
+                            state.shelves.favourites.map { personal ->
+                                ShelfTile(personal.id.sourceKey, personal.title, personal.title, personal.linked?.station,
+                                    personal.linked?.artworkProgramme ?: personal.id, personal.linked?.artworkRef) {
+                                    val row = personal.linked
+                                    if (row == null) model.selectTab(ArchiveTab.FAVOURITES) else model.open(row)
+                                }
+                            },
+                        )
+                    }
                 }
-                val layout = ArchiveListSlots().apply {
-                    item("top-space") { Column(Modifier.padding(top = 2.dp)) {} }
-                    if (state.route == ArchiveRoute.Home) {
-                        item("home-intro") {
-                            Body {
-                                Text(stringResource(R.string.archive_home_eyebrow),
-                                    color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.Bold)
-                                Text(stringResource(R.string.archive_home_intro), Modifier.semantics { heading() },
-                                    style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-                                Text(stringResource(R.string.unofficial_notice), style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (state.route == ArchiveRoute.Catalogue) {
+                    item("catalogue-intro") { Body { Section(stringResource(R.string.archive_catalogue_intro)) } }
+                    item("catalogue-chip-row") {
+                        StationChips(state.rows, rails.getValue("chips"), state.catalogStation, catalogue = true) { station -> model.chooseStation(station?.key?.id?.sourceKey) }
+                    }
+                    if (state.shelves.programmes.isNotEmpty()) item("catalogue-sample") {
+                        ArtworkShelf(
+                            stringResource(R.string.archive_catalogue_samples), "catalogue", rails.getValue("catalogue"),
+                            state.shelves.programmes.map { it.tile(model, it.station) },
+                        )
+                    }
+                }
+                if (state.route == ArchiveRoute.Search) {
+                    item("search-menu") {
+                        Body {
+                            if (state.query.isBlank()) Section(stringResource(R.string.archive_search_intro))
+                            Text(stringResource(R.string.archive_search_hint), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            LinkAction(model)
+                        }
+                    }
+                }
+                val globalProgress = state.route == ArchiveRoute.CatalogueStatus &&
+                    state.work in listOf(ArchiveWork.DIRECTORIES, ArchiveWork.DISCOVERY)
+                val scopedProgress = state.work == ArchiveWork.IMPORT &&
+                    (state.route == ArchiveRoute.Import || state.route == state.activeImportRoute)
+                val selectedProgress = state.work == ArchiveWork.DISCOVERY &&
+                    state.priorityRoute == state.route
+                if (globalProgress || scopedProgress || selectedProgress) {
+                    item("foreground-progress") {
+                        Body {
+                            LinearProgressIndicator(Modifier.fillMaxWidth())
+                            val message = if (globalProgress) R.string.archive_progress else R.string.archive_import_progress
+                            val progress = if (selectedProgress) state.importStatus?.committedPages?.coerceAtMost(Int.MAX_VALUE.toLong())?.toInt() ?: 0
+                            else state.progress
+                            val progressText = stringResource(message, progress)
+                            Text(
+                                progressText,
+                                Modifier.testTag(if (globalProgress) "archive-catalogue-progress" else "archive-import-progress").semantics { liveRegion = LiveRegionMode.Polite },
+                            )
+                            TextButton({
+                                if (selectedProgress) model.stopPriority(state.route) else model.pauseNetworkWork()
+                            }, Modifier.heightIn(min = 48.dp)) {
+                                Text(stringResource(R.string.archive_stop))
                             }
                         }
-                        if (state.rows.isNotEmpty()) item("home-station-chips") {
-                            StationChips(state.rows, rails.getValue("chips")) { station -> station?.let(model::open) }
-                        }
-                        if (state.shelves.programmes.isNotEmpty()) item("home-programmes") {
-                            ArtworkShelf(
-                                stringResource(R.string.archive_programmes), "programmes", rails.getValue("programmes"),
-                                state.shelves.programmes.map { it.tile(model, it.station) },
-                            )
-                        }
-                        item("home-tools") {
+                    }
+                }
+                 when (state.route.kind) {
+                    ArchiveScreenKind.FAVOURITES, ArchiveScreenKind.HISTORY -> {
+                        val history = state.route == ArchiveRoute.History
+                        item("library-actions") {
                             Body {
-                                LinkAction(model)
+                                StatusErrors(state, model)
                                 LibraryError(state, model)
+                                if (!state.loading && !state.listError && !state.libraryReadError && state.personalRows.isEmpty()) {
+                                    Text(stringResource(if (history) R.string.library_empty_history else R.string.library_empty_favourites))
+                                }
+                                if (state.personalRows.isNotEmpty()) {
+                                    TextButton(onClick = { clearPersonal = history }, modifier = Modifier.heightIn(min = 48.dp)) {
+                                        Text(stringResource(if (history) R.string.library_clear_history else R.string.library_clear_favourites))
+                                    }
+                                }
                             }
                         }
-                        if (state.shelves.continued.isNotEmpty()) item("home-resume") {
-                            ArtworkShelf(
-                                stringResource(R.string.archive_continue_listening), "resume", rails.getValue("resume"),
-                                state.shelves.continued.mapNotNull { personal ->
-                                    personal.linked?.let { row ->
-                                        row.tile(model, personal.history?.let { formatDuration(it.positionMs / 1000) })
-                                    }
-                                },
-                            )
+                        items(state.personalRows, key = { "personal:${it.id.namespace.value}:${it.id.sourceKey}" }) { row ->
+                            Body { PersonalCard(row, model) }
                         }
-                        if (state.shelves.favourites.isNotEmpty()) item("home-favourites") {
-                            ArtworkShelf(
-                                stringResource(R.string.library_favourites), "favourites", rails.getValue("favourites"),
-                                state.shelves.favourites.map { personal ->
-                                    ShelfTile(personal.id.sourceKey, personal.title, personal.title, personal.linked?.station,
-                                        personal.linked?.artworkProgramme ?: personal.id, personal.linked?.artworkRef) {
-                                        val row = personal.linked
-                                        if (row == null) model.selectTab(ArchiveTab.FAVOURITES) else model.open(row)
-                                    }
-                                },
-                            )
-                        }
+                        if (state.hasMore || state.offset > 0) item("library-page") { Body { BrowsePage(state, model) } }
                     }
-                    if (state.route == ArchiveRoute.Catalogue) {
-                        item("catalogue-intro") { Body { Section(stringResource(R.string.archive_catalogue_intro)) } }
-                        item("catalogue-chip-row") {
-                            StationChips(state.rows, rails.getValue("chips"), state.catalogStation, catalogue = true) { station -> model.chooseStation(station?.key?.id?.sourceKey) }
-                        }
-                        if (state.shelves.programmes.isNotEmpty()) item("catalogue-sample") {
-                            ArtworkShelf(
-                                stringResource(R.string.archive_catalogue_samples), "catalogue", rails.getValue("catalogue"),
-                                state.shelves.programmes.map { it.tile(model, it.station) },
-                            )
-                        }
-                    }
-                    if (state.route == ArchiveRoute.Search) {
-                        item("search-menu") {
+                    ArchiveScreenKind.SETTINGS -> {
+                        item("settings") { Body { AppearanceCard(appearance, setAppearance) } }
+                        item("catalogue-status-settings") {
                             Body {
-                                if (state.query.isBlank()) Section(stringResource(R.string.archive_search_intro))
-                                Text(stringResource(R.string.archive_search_hint), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                LinkAction(model)
+                                Section(stringResource(R.string.archive_index_title))
+                                FilledTonalButton(model::catalogueStatus,
+                                    Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("archive-catalogue-status")) {
+                                    Text(stringResource(R.string.archive_index_view))
+                                }
                             }
                         }
                     }
-                    val globalProgress = state.route == ArchiveRoute.CatalogueStatus &&
-                        state.work in listOf(ArchiveWork.DIRECTORIES, ArchiveWork.DISCOVERY)
-                    val scopedProgress = state.work == ArchiveWork.IMPORT &&
-                        (state.route == ArchiveRoute.Import || state.route == state.activeImportRoute)
-                    val selectedProgress = state.work == ArchiveWork.DISCOVERY &&
-                        state.priorityRoute == state.route
-                    if (globalProgress || scopedProgress || selectedProgress) {
-                        item("foreground-progress") {
-                            Body {
-                                LinearProgressIndicator(Modifier.fillMaxWidth())
-                                val message = if (globalProgress) R.string.archive_progress else R.string.archive_import_progress
-                                val progress = if (selectedProgress) state.importStatus?.committedPages?.coerceAtMost(Int.MAX_VALUE.toLong())?.toInt() ?: 0
-                                else state.progress
-                                val progressText = stringResource(message, progress)
-                                Text(
-                                    progressText,
-                                    Modifier.testTag(if (globalProgress) "archive-catalogue-progress" else "archive-import-progress").semantics { liveRegion = LiveRegionMode.Polite },
+                    ArchiveScreenKind.CATALOGUE_STATUS -> item("index") {
+                        Body {
+                            StatusErrors(state, model)
+                            IndexCard(state, model)
+                        }
+                    }
+                    ArchiveScreenKind.IMPORT -> item("link-import") { Body { ImportForm(state, model) } }
+                    ArchiveScreenKind.EPISODE -> item("detail") {
+                        Body {
+                            StatusErrors(state, model)
+                            LibraryError(state, model)
+                            state.detail?.let { row ->
+                                EpisodeDetail(
+                                    row, playback, player, state.episodeHistory,
+                                    openPlayer = { fullPlayer = true },
                                 )
-                                TextButton({
-                                    if (selectedProgress) model.stopPriority(state.route) else model.pauseNetworkWork()
-                                }, Modifier.heightIn(min = 48.dp)) {
-                                    Text(stringResource(R.string.archive_stop))
+                                if (!row.hasMp3 && row.canCheckDetail) {
+                                    FilledTonalButton(model::checkEpisode, enabled = state.work != ArchiveWork.IMPORT,
+                                        modifier = Modifier.heightIn(min = 48.dp).testTag("episode-check-source")) {
+                                        Text(stringResource(R.string.archive_check_detail))
+                                    }
+                                    if (state.checkedEpisode == row.key && state.work == null) {
+                                        if (state.importError) {
+                                            SourceError(state.importStatus)
+                                            if (state.importStatus?.failure == null) Text(stringResource(R.string.archive_work_error))
+                                        } else Text(stringResource(R.string.archive_checked_no_reference))
+                                    }
                                 }
+                            }
+                            if (state.detail == null && !state.loading && !state.listError) {
+                                Text(stringResource(R.string.archive_not_found))
                             }
                         }
                     }
-                     when (state.route.kind) {
-                        ArchiveScreenKind.FAVOURITES, ArchiveScreenKind.HISTORY -> {
-                            val history = state.route == ArchiveRoute.History
-                            item("library-actions") {
-                                Body {
-                                    StatusErrors(state, model)
-                                    LibraryError(state, model)
-                                    if (!state.loading && !state.listError && !state.libraryReadError && state.personalRows.isEmpty()) {
-                                        Text(stringResource(if (history) R.string.library_empty_history else R.string.library_empty_favourites))
-                                    }
-                                    if (state.personalRows.isNotEmpty()) {
-                                        TextButton(onClick = { clearPersonal = history }, modifier = Modifier.heightIn(min = 48.dp)) {
-                                            Text(stringResource(if (history) R.string.library_clear_history else R.string.library_clear_favourites))
-                                        }
-                                    }
-                                }
-                            }
-                            items(state.personalRows, key = { "personal:${it.id.namespace.value}:${it.id.sourceKey}" }) { row ->
-                                Body { PersonalCard(row, model) }
-                            }
-                            if (state.hasMore || state.offset > 0) item("library-page") { Body { BrowsePage(state, model) } }
-                        }
-                        ArchiveScreenKind.SETTINGS -> {
-                            item("settings") { Body { AppearanceCard(appearance, setAppearance) } }
-                            item("catalogue-status-settings") {
-                                Body {
-                                    Section(stringResource(R.string.archive_index_title))
-                                    FilledTonalButton(model::catalogueStatus,
-                                        Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("archive-catalogue-status")) {
-                                        Text(stringResource(R.string.archive_index_view))
-                                    }
-                                }
-                            }
-                        }
-                        ArchiveScreenKind.CATALOGUE_STATUS -> item("index") {
+                    else -> {
+                        if (state.route.kind == ArchiveScreenKind.STATION ||
+                            state.route.kind == ArchiveScreenKind.PROGRAMME ||
+                            state.route.kind in listOf(ArchiveScreenKind.HOME, ArchiveScreenKind.CATALOGUE)
+                        ) item("collection-title") {
                             Body {
-                                StatusErrors(state, model)
-                                IndexCard(state, model)
-                            }
-                        }
-                        ArchiveScreenKind.IMPORT -> item("link-import") { Body { ImportForm(state, model) } }
-                        ArchiveScreenKind.EPISODE -> item("detail") {
-                            Body {
-                                StatusErrors(state, model)
-                                LibraryError(state, model)
-                                state.detail?.let { row ->
-                                    EpisodeDetail(
-                                        row, playback, player, state.episodeHistory,
-                                        openPlayer = { fullPlayer = true },
-                                    )
-                                    if (!row.hasMp3 && row.canCheckDetail) {
-                                        FilledTonalButton(model::checkEpisode, enabled = state.work != ArchiveWork.IMPORT,
-                                            modifier = Modifier.heightIn(min = 48.dp).testTag("episode-check-source")) {
-                                            Text(stringResource(R.string.archive_check_detail))
-                                        }
-                                        if (state.checkedEpisode == row.key && state.work == null) {
-                                            if (state.importError) {
-                                                SourceError(state.importStatus)
-                                                if (state.importStatus?.failure == null) Text(stringResource(R.string.archive_work_error))
-                                            } else Text(stringResource(R.string.archive_checked_no_reference))
-                                        }
-                                    }
-                                }
-                                if (state.detail == null && !state.loading && !state.listError) {
-                                    Text(stringResource(R.string.archive_not_found))
-                                }
-                            }
-                        }
-                        else -> {
-                            if (state.route.kind == ArchiveScreenKind.STATION ||
-                                state.route.kind == ArchiveScreenKind.PROGRAMME ||
-                                state.route.kind in listOf(ArchiveScreenKind.HOME, ArchiveScreenKind.CATALOGUE)
-                            ) item("collection-title") {
-                                Body {
-                                    when (state.route.kind) {
-                                        ArchiveScreenKind.HOME, ArchiveScreenKind.CATALOGUE -> Section(stringResource(R.string.archive_stations))
-                                        else -> state.detail?.let {
-                                            if (it.key.kind == EntryKind.STATION) {
-                                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(13.dp)) {
-                                                    ArchiveEntryArtwork(it, Modifier.widthIn(max = 90.dp).weight(.30f).testTag("archive-station-art"))
-                                                    Column(Modifier.weight(.70f)) {
-                                                        Section(it.entry.title)
-                                                        it.station?.let { x -> Text(x, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                                                    }
-                                                }
-                                            } else {
-                                                ArchiveCoverRow(gap = 13.dp, artwork = { modifier ->
-                                                    ArchiveEntryArtwork(it, modifier.testTag("archive-programme-art"))
-                                                }) {
+                                when (state.route.kind) {
+                                    ArchiveScreenKind.HOME, ArchiveScreenKind.CATALOGUE -> Section(stringResource(R.string.archive_stations))
+                                    else -> state.detail?.let {
+                                        if (it.key.kind == EntryKind.STATION) {
+                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(13.dp)) {
+                                                ArchiveEntryArtwork(it, Modifier.widthIn(max = 90.dp).weight(.30f).testTag("archive-station-art"))
+                                                Column(Modifier.weight(.70f)) {
                                                     Section(it.entry.title)
                                                     it.station?.let { x -> Text(x, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                                                 }
                                             }
-                                        }
-                                    }
-                                    if (state.route != ArchiveRoute.Home) LibraryError(state, model)
-                                    state.favourite?.let { favourite ->
-                                        TextButton(onClick = model::toggleFavourite, modifier = Modifier.heightIn(min = 48.dp)) {
-                                            Text(stringResource(if (favourite) R.string.library_remove_favourite else R.string.library_add_favourite))
-                                        }
-                                    }
-                                    state.programmeImport?.let { imported ->
-                                        Text(stringResource(R.string.archive_programme_episode_count, imported.indexedEpisodes))
-                                        imported.status.inventory?.let { inventory ->
-                                            Text(stringResource(R.string.archive_programme_references, inventory.references))
-                                            inventory.reportedArticles?.let { total ->
-                                                Text(stringResource(R.string.archive_programme_pages, inventory.observedPages,
-                                                    inventory.expectedPages, total))
+                                        } else {
+                                            ArchiveCoverRow(gap = 13.dp, artwork = { modifier ->
+                                                ArchiveEntryArtwork(it, modifier.testTag("archive-programme-art"))
+                                            }) {
+                                                Section(it.entry.title)
+                                                it.station?.let { x -> Text(x, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                                             }
-                                            if (inventory.pending > 0 || inventory.gaps > 0)
-                                                Text(stringResource(R.string.archive_pending_pages, inventory.pending, inventory.gaps))
-                                            if (inventory.missing > 0 || inventory.unsupported > 0)
-                                                Text(stringResource(R.string.archive_missing_media, inventory.missing, inventory.unsupported))
-                                        }
-                                        if (imported.complete) {
-                                            Text(
-                                                stringResource(R.string.archive_programme_import_complete),
-                                                Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                                            )
-                                            Text(stringResource(R.string.archive_programme_import_scope))
-                                        } else if (!state.importError) SourceError(imported.status)
-                                    }
-                                    if (state.route == state.activeImportRoute && state.importError) {
-                                        SourceError(state.importStatus)
-                                        Text(stringResource(R.string.archive_import_partial_failed), color = MaterialTheme.colorScheme.error)
-                                    }
-                                    state.programmeImport?.let { info ->
-                                        FilledTonalButton(
-                                            model::continueImport,
-                                            Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("programme-fetch"),
-                                            enabled = state.work != ArchiveWork.IMPORT && !selectedProgress,
-                                        ) {
-                                            Text(stringResource(when {
-                                                info.complete -> R.string.archive_refresh_programme
-                                                info.status.committedPages == 0L -> R.string.archive_fetch_programme
-                                                else -> R.string.archive_continue_programme
-                                            }))
                                         }
                                     }
                                 }
-                            }
-                            if (state.loading || state.listError) item("loading") { Body { StatusErrors(state, model) } }
-                            if (!state.loading && !state.listError && state.rows.isEmpty()) item("empty") {
-                                Body { EmptyList(state) }
-                            }
-                            items(state.rows, key = { "${it.key.kind}:${it.key.id.namespace.value}:${it.key.id.sourceKey}" }) { row ->
-                                Body { CatalogueRow(row, model) }
-                            }
-                            if (state.hasMore || state.offset > 0) item("browse-page") { Body { BrowsePage(state, model) } }
-                            if (state.route == ArchiveRoute.Search && state.rows.size == ArchiveBrowserModel.SEARCH_LIMIT) {
-                                item("search-limit") { Body { Text(stringResource(R.string.archive_search_limit, ArchiveBrowserModel.SEARCH_LIMIT)) } }
+                                if (state.route != ArchiveRoute.Home) LibraryError(state, model)
+                                state.favourite?.let { favourite ->
+                                    TextButton(onClick = model::toggleFavourite, modifier = Modifier.heightIn(min = 48.dp)) {
+                                        Text(stringResource(if (favourite) R.string.library_remove_favourite else R.string.library_add_favourite))
+                                    }
+                                }
+                                state.programmeImport?.let { imported ->
+                                    Text(stringResource(R.string.archive_programme_episode_count, imported.indexedEpisodes))
+                                    imported.status.inventory?.let { inventory ->
+                                        Text(stringResource(R.string.archive_programme_references, inventory.references))
+                                        inventory.reportedArticles?.let { total ->
+                                            Text(stringResource(R.string.archive_programme_pages, inventory.observedPages,
+                                                inventory.expectedPages, total))
+                                        }
+                                        if (inventory.pending > 0 || inventory.gaps > 0)
+                                            Text(stringResource(R.string.archive_pending_pages, inventory.pending, inventory.gaps))
+                                        if (inventory.missing > 0 || inventory.unsupported > 0)
+                                            Text(stringResource(R.string.archive_missing_media, inventory.missing, inventory.unsupported))
+                                    }
+                                    if (imported.complete) {
+                                        Text(
+                                            stringResource(R.string.archive_programme_import_complete),
+                                            Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                                        )
+                                        Text(stringResource(R.string.archive_programme_import_scope))
+                                    } else if (!state.importError) SourceError(imported.status)
+                                }
+                                if (state.route == state.activeImportRoute && state.importError) {
+                                    SourceError(state.importStatus)
+                                    Text(stringResource(R.string.archive_import_partial_failed), color = MaterialTheme.colorScheme.error)
+                                }
+                                state.programmeImport?.let { info ->
+                                    FilledTonalButton(
+                                        model::continueImport,
+                                        Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("programme-fetch"),
+                                        enabled = state.work != ArchiveWork.IMPORT && !selectedProgress,
+                                    ) {
+                                        Text(stringResource(when {
+                                            info.complete -> R.string.archive_refresh_programme
+                                            info.status.committedPages == 0L -> R.string.archive_fetch_programme
+                                            else -> R.string.archive_continue_programme
+                                        }))
+                                    }
+                                }
                             }
                         }
+                        if (state.loading || state.listError) item("loading") { Body { StatusErrors(state, model) } }
+                        if (!state.loading && !state.listError && state.rows.isEmpty()) item("empty") {
+                            Body { EmptyList(state) }
+                        }
+                        items(state.rows, key = { "${it.key.kind}:${it.key.id.namespace.value}:${it.key.id.sourceKey}" }) { row ->
+                            Body { CatalogueRow(row, model) }
+                        }
+                        if (state.hasMore || state.offset > 0) item("browse-page") { Body { BrowsePage(state, model) } }
+                        if (state.route == ArchiveRoute.Search && state.rows.size == ArchiveBrowserModel.SEARCH_LIMIT) {
+                            item("search-limit") { Body { Text(stringResource(R.string.archive_search_limit, ArchiveBrowserModel.SEARCH_LIMIT)) } }
+                        }
                     }
-                     item("bottom-space") { Column(Modifier.padding(bottom = 14.dp)) {} }
                 }
+                 item("bottom-space") { Column(Modifier.padding(bottom = 14.dp)) {} }
+            }
+            ArchiveCoverViewport {
                 RetainedArchiveList(
                     layout,
                     waitingForHomeLibrary = state.route == ArchiveRoute.Home && !state.homeLibraryReady,

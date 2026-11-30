@@ -51,9 +51,30 @@ actually permits seeking. The app never automatically plays after a restart.
   matching 206, also becomes mandatory and is sent as If-Range. Without a
   usable tag, URL and size are the fallback, not proof of byte equality.
   Rejected seeks read no body. Explicit retry offers
-  a fresh sequential GET from the beginning for that stream. There is no hidden redirect/retry loop.
-  An unavailable entry, blocked redirect, timeout, connection loss or invalid
-  media remains recoverable from the player without repeating archive import.
+  a fresh sequential GET from the beginning for that stream.
+- PRP-14: transient open/read failures and selected HTTP 408/429/500/502/503/504
+  responses are recovered by one bounded DataSource policy, not by implicit
+  OkHttp or Media3 loader retries. A broken response is closed; when bytes have
+  already been delivered, a validated Range request resumes the exact remaining
+  span on the same representation and extractor. The original buffered audio
+  remains available. A sequential/non-range failure after delivered bytes cannot
+  safely resume; it exposes explicit restart rather than silently repeating audio.
+  Permanent HTTP, TLS/permission, origin, range and media errors are terminal.
+- Four reconnect attempts per failure window, 0.5/1/2/4 s backoff plus up to
+  250 ms jitter, and a 60 s admission window (in-flight connect/read retain their
+  8/12 s timeouts). Respect Retry-After delta-seconds or HTTP-date; a hint beyond
+  the remaining window ends automatic recovery. The window resets after at least
+  64 KiB of successful delivery and five seconds since the last failure, never
+  on a single open or byte. Paused/focus-suppressed playback suspends new reconnects;
+  Media3 cancels the load on seek/stop/replacement/release. Recovery never sends
+  play/prepare commands and does not create a new listening lease.
+- The service uses Media3 occupancy-driven buffering with 60–120 s thresholds,
+  1.5 s initial and 3.5 s rebuffer startup thresholds and an 8 MiB target allocator
+  budget (not a hard total process RSS cap). A short outage can be masked by buffered
+  samples; otherwise the existing buffering UI is nonterminal until retry exhaustion.
+  Sanitized `PRPlusPlayback` logcat events distinguish stages, status/issue,
+  attempts, byte counts, recovery progress and position/buffer/error code;
+  no raw URLs or response headers are logged. No archive import is needed for retry.
 
 ## Verification
 
@@ -65,7 +86,10 @@ still exercise the production origin/range/redirect policy, actual MP3
 extractor, decoder and audio timeline. Tests verify audio output advances,
 then pauses and seeks, that invalid nonzero responses don't consume the
 prefix, sequential playback cannot seek, blocked redirects do not escape,
-and typed errors can be explicitly retried. The service/UI test verifies
+and permanent typed errors can be explicitly retried. PRP-14 adds controlled
+mid-body disconnects, validated increasing resume offsets, Retry-After, retry
+exhaustion/manual recovery, non-range refusal, and cancellation on pause/stop.
+The service/UI test verifies
 the normal episode Play entry, media metadata, notification, HOME, and
 platform pause while screen-off/resume on the supported emulator. Independent
 in-app End and standard platform Stop scenarios verify actual service
@@ -102,3 +126,9 @@ API references: [Media3 versions](https://developer.android.com/jetpack/androidx
 [background playback](https://developer.android.com/media/media3/session/background-playback),
 [audio focus](https://developer.android.com/media/optimize/audio-focus),
 [HTTP Range semantics](https://www.rfc-editor.org/rfc/rfc9110.html#name-range-requests).
+
+PRP-14 owner acceptance: on the exact candidate APK, listen to authorized
+archived audio for at least two hours, with foreground and background playback,
+and record the environment, duration and sanitized recovery outcomes. The periodic
+10–15 minute owner-reported disconnect trigger is not yet confirmed; CI uses
+controlled synthetic faults, not real publisher audio or a claim of live acceptance.
