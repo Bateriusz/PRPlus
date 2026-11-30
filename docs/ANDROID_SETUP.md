@@ -89,8 +89,10 @@ an API 26+ device with debugging enabled. Check the device appears with state
 **Run > Run 'app'**, or install the debug APK using the command above and open
 PRPlus from the launcher. The instrumentation smoke test launches the real
 activity and checks its accessible, Polish archive heading and honest
-unconfigured state. The app has no Internet permission, live source,
-credentials, or persistent audio.
+unconfigured state. The app uses HTTPS only for an explicitly confirmed
+archive read or Play action; instrumentation uses synthetic fixtures rather
+than Polish Radio. It has no credentials or persistent audio. For an
+owner-only installable candidate, see [tester preparation](TESTER_PREPARATION.md).
 
 ## Wrapper provenance and updating
 

@@ -1,4 +1,6 @@
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import java.io.File
+import java.util.Properties
 
 plugins {
     alias(libs.plugins.androidx.room)
@@ -6,6 +8,10 @@ plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
+}
+
+val testerVersion = Properties().apply {
+    rootProject.file("gradle/prplus-tester.properties").inputStream().use { load(it) }
 }
 
 android {
@@ -23,6 +29,19 @@ android {
         testInstrumentationRunner = "pl.prplus.archive.OfflineAndroidTestRunner"
     }
 
+    buildTypes {
+        create("candidate") {
+            initWith(getByName("release"))
+            applicationIdSuffix = ".candidate"
+            isDebuggable = false
+            // Installable for the owner without production signing credentials.
+            signingConfig = signingConfigs.getByName("debug")
+        }
+    }
+
+    // A tester build uses the real production source, never the debug fixture.
+    sourceSets.named("candidate") { java.srcDir("src/release/kotlin") }
+
     buildFeatures {
         compose = true
     }
@@ -31,6 +50,43 @@ android {
         isCoreLibraryDesugaringEnabled = true
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
+    }
+}
+
+// This APK is never distributed through Play. Omit its per-build encrypted
+// Play SDK inventory so identical inputs can produce identical APK bytes.
+androidComponents.beforeVariants(androidComponents.selector().withBuildType("candidate")) {
+    it.dependenciesInfo.includeInApk = false
+}
+
+androidComponents.onVariants(androidComponents.selector().withBuildType("candidate")) { variant ->
+    variant.outputs.forEach {
+        it.versionName.set(testerVersion.getProperty("versionName"))
+        it.versionCode.set(testerVersion.getProperty("versionCode").toInt())
+    }
+}
+
+// Only the opt-in private packager asks for this receipt. Resolve the SDK
+// Gradle/AGP actually use (including ignored Studio overrides), not a guessed
+// path from the shell that invoked the wrapper.
+val candidateSdk = androidComponents.sdkComponents.sdkDirectory
+val candidateBuildTools = android.buildToolsVersion
+val candidateCompileSdk = android.compileSdk
+val candidateGradle = gradle.gradleVersion
+tasks.register("recordCandidateBuildEnvironment") {
+    val report = layout.buildDirectory.file("outputs/candidate-toolchain.properties")
+    outputs.file(report)
+    doLast {
+        report.get().asFile.apply {
+            parentFile.mkdirs()
+            writeText(
+                "androidSdk=${candidateSdk.get().asFile.canonicalPath}\n" +
+                    "javaHome=${File(System.getProperty("java.home")).canonicalPath}\n" +
+                    "gradleVersion=$candidateGradle\n" +
+                    "buildTools=$candidateBuildTools\n" +
+                    "compileSdk=$candidateCompileSdk\n",
+            )
+        }
     }
 }
 
