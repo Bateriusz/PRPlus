@@ -184,8 +184,12 @@ class ArchivePlaybackService : MediaSessionService() {
                                 MediaMetadata.Builder().setTitle(episode.title)
                                     .setArtist(programme?.title ?: station?.title)
                                     .setAlbumTitle(station?.title)
-                                    // Identity only: no image data, URI or playback-side loading.
-                                    .setExtras(Bundle().apply { putString(COVER_PROGRAMME_KEY, episode.programme.sourceKey) })
+                                    // Share the parent's opaque image reference with the app UI.
+                                    // Media3 itself receives no artwork URL and performs no image fetch.
+                                    .setExtras(Bundle().apply {
+                                        putString(COVER_PROGRAMME_KEY, episode.programme.sourceKey)
+                                        putString(COVER_ARTWORK_KEY, programme?.provenance?.artworkRef)
+                                    })
                                     .setMediaType(MediaMetadata.MEDIA_TYPE_PODCAST_EPISODE)
                                     .setIsPlayable(true).build(),
                             ).build()
@@ -258,6 +262,7 @@ class ArchivePlaybackService : MediaSessionService() {
 internal const val SHOW_PLAYER = "pl.prplus.archive.SHOW_PLAYER"
 internal const val EPISODE_KEY = "episodeId"
 internal const val COVER_PROGRAMME_KEY = "pl.prplus.archive.coverProgrammeId"
+internal const val COVER_ARTWORK_KEY = "pl.prplus.archive.coverArtworkRef"
 internal val PLAY_EPISODE = SessionCommand("pl.prplus.archive.PLAY_INDEXED_EPISODE", Bundle.EMPTY)
 internal val RETRY_PLAYBACK = SessionCommand("pl.prplus.archive.RETRY_PLAYBACK", Bundle.EMPTY)
 internal val STOP_PLAYBACK = SessionCommand("pl.prplus.archive.STOP_PLAYBACK", Bundle.EMPTY)

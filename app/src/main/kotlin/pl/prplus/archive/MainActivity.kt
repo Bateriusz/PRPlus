@@ -23,6 +23,8 @@ import pl.prplus.archive.playback.ArchivePlayerController
 import pl.prplus.archive.playback.PlayerPanelRequest
 import pl.prplus.archive.playback.SHOW_PLAYER
 import pl.prplus.archive.playback.openAppLibrary
+import pl.prplus.archive.playback.appPublicCatalogue
+import pl.prplus.archive.playback.startupCatalogueEnabled
 import pl.prplus.archive.ui.ArchiveBrowserModel
 import pl.prplus.archive.ui.ArchiveBrowserScreen
 import pl.prplus.archive.ui.LocalArchiveBrowserData
@@ -38,7 +40,7 @@ class MainActivity : ComponentActivity() {
             initializer {
                 val personal = try { openAppLibrary(applicationContext) } catch (_: Exception) { null }
                 ArchiveBrowserModel(
-                    LocalArchiveBrowserData(applicationContext), createSavedStateHandle(), personal, hasLibrary = true,
+                    LocalArchiveBrowserData(applicationContext, appPublicCatalogue()), createSavedStateHandle(), personal, hasLibrary = true,
                 )
             }
         })[ArchiveBrowserModel::class.java]
@@ -56,6 +58,8 @@ class MainActivity : ComponentActivity() {
             savedInstanceState?.getBoolean(PANEL_SHOW) ?: false,
         )
         if (savedInstanceState == null) handleIntent(intent)
+        browser.armStartup(savedInstanceState == null && intent.action == Intent.ACTION_MAIN &&
+            startupCatalogueEnabled())
         val preferences = AppearanceSettings(applicationContext)
         val initial = preferences.read()
         val systemDark = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
@@ -107,6 +111,7 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         playback.connect()
+        browser.foregroundStarted()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -118,7 +123,7 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         playback.disconnect()
         super.onStop()
-        browser.pauseNetworkWork()
+        browser.foregroundStopped(recreating = isChangingConfigurations)
     }
 
     private fun handleIntent(intent: Intent?) {

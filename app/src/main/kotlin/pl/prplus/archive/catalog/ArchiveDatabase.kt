@@ -37,7 +37,7 @@ private fun ArchiveNamespace.syncKey(scope: String?): String =
 internal class InvalidPage(val failure: SourceFailure) : Exception()
 
 internal class ArchiveDatabase(context: Context, name: String?) :
-    SQLiteOpenHelper(context.applicationContext, name, null, 6) {
+    SQLiteOpenHelper(context.applicationContext, name, null, 8) {
 
     override fun onConfigure(db: SQLiteDatabase) {
         db.setForeignKeyConstraintsEnabled(true)
@@ -132,7 +132,7 @@ internal class ArchiveDatabase(context: Context, name: String?) :
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        check(oldVersion in 1..5 && newVersion == 6)
+        check(oldVersion in 1..7 && newVersion == 8)
         if (oldVersion == 1) {
             db.execSQL("ALTER TABLE archive_sync ADD COLUMN skipped_listings INTEGER NOT NULL DEFAULT 0")
             db.execSQL("ALTER TABLE archive_sync ADD COLUMN last_observed_at INTEGER")
@@ -144,6 +144,15 @@ internal class ArchiveDatabase(context: Context, name: String?) :
         // Pre-review v5 kept totals but no article spans, so a completed or partial range
         // cannot prove its boundary composition. Preserve entries, refresh tickets on consent.
         if (oldVersion == 5) db.execSQL("UPDATE public_page SET outcome=NULL WHERE category!=0 AND outcome='OK'")
+        // Older public indices did not observe programme artwork. Re-observe
+        // only already-successful first pages once, after the next directory splash.
+        // Never clear episode records, deeper receipts or personal history.
+        if (oldVersion >= 6) db.execSQL("""UPDATE public_page SET outcome=NULL
+            WHERE category!=0 AND page=1 AND outcome='OK' AND EXISTS (
+                SELECT 1 FROM archive_entry e WHERE e.source=? AND e.kind='PROGRAMME'
+                AND e.source_id=public_page.station||':'||public_page.category
+                AND (e.artwork_ref IS NULL OR e.artwork_ref NOT LIKE 'pr-art:%')
+            )""", arrayOf(PublicRadioArchive.NAMESPACE.value))
     }
 
     private fun createBrowseIndexes(db: SQLiteDatabase) {
@@ -303,9 +312,18 @@ internal class ArchiveDatabase(context: Context, name: String?) :
                         // Scoped and directory passes may observe the same IDs. The
                         // authoritative generation column is never used as a snapshot here.
                         val observed = when (entry) {
-                            is Programme -> entry.copy(
-                                presenters = entry.presenters.ifEmpty { (prior?.second as? Programme)?.presenters.orEmpty() },
-                            )
+                            is Programme -> {
+                                val old = prior?.second as? Programme
+                                val provenance = entry.provenance
+                                val artwork = old?.provenance?.artworkRef
+                                entry.copy(
+                                    presenters = entry.presenters.ifEmpty { old?.presenters.orEmpty() },
+                                    provenance = if (entry.id.namespace == PublicRadioArchive.NAMESPACE &&
+                                        provenance != null && provenance.artworkRef == null &&
+                                        PublicArtwork.url(artwork) != null
+                                    ) provenance.copy(artworkRef = artwork) else provenance,
+                                )
+                            }
                             is Episode -> {
                                 val old = prior?.second as? Episode
                                 // A listing can omit a locator supplied by the exact verified article
@@ -425,8 +443,22 @@ internal class ArchiveDatabase(context: Context, name: String?) :
             throw InvalidPage(SourceFailure.INVALID_METADATA)
         }
 
-    internal fun choosePublicWork(directories: List<PublicStationDirectory>, selected: PublicCatalogueLink?, retryGaps: Boolean): PublicTicket? =
-        transaction { PublicLedger.choose(it, directories, selected, retryGaps) }
+    internal fun choosePublicWork(
+        directories: List<PublicStationDirectory>, selected: PublicCatalogueLink?, restart: Boolean,
+        partition: PublicWorkPartition = PublicWorkPartition.ALL,
+    ): PublicTicket? = transaction { PublicLedger.choose(it, directories, selected, restart, partition) }
+
+    internal fun prepareDirectories(directories: List<PublicStationDirectory>, gapsOnly: Boolean) =
+        transaction { PublicLedger.prepareDirectories(it, directories, gapsOnly) }
+
+    internal fun directoryObservation(directoryCount: Int, now: Instant): DirectoryObservation =
+        transaction { db -> PublicLedger.directoryObservation(db, publicStatus(null, now), directoryCount) }
+
+    internal fun prepareEpisodeGaps() = transaction(PublicLedger::prepareEpisodeGaps)
+
+    internal fun hasEpisodeWork(): Boolean = readableDatabase.rawQuery(
+        "SELECT 1 FROM public_page WHERE category!=0 AND (outcome IS NULL OR outcome='LEGACY') LIMIT 1", null,
+    ).use { it.moveToFirst() }
 
     internal fun publicProgrammePath(id: ArchiveId): String? {
         if (id.namespace != PublicRadioArchive.NAMESPACE) return null
@@ -479,6 +511,16 @@ internal class ArchiveDatabase(context: Context, name: String?) :
         ORDER BY e.title COLLATE NOCASE, e.source, e.kind, e.source_id LIMIT ?
         """.trimIndent(), arrayOf(match, limit.toString()),
     ).use(::readEntries)
+
+    /** Scope before LIMIT so episode-heavy results cannot hide programme matches. */
+    fun searchProgrammes(match: String, namespace: ArchiveNamespace, limit: Int): List<ArchiveEntry> =
+        readableDatabase.rawQuery(
+            """
+            SELECT e.* FROM archive_fts JOIN archive_entry e ON e.row_id=archive_fts.docid
+            WHERE archive_fts MATCH ? AND e.source=? AND e.kind='PROGRAMME'
+            ORDER BY e.title COLLATE NOCASE, e.source_id LIMIT ?
+            """.trimIndent(), arrayOf(match, namespace.value, limit.toString()),
+        ).use(::readEntries)
 
     fun programmeEpisodeCount(programme: ArchiveId): Long = readableDatabase.rawQuery(
         "SELECT COUNT(*) FROM archive_entry WHERE source=? AND kind='EPISODE' AND parent_kind='PROGRAMME' AND parent_id=?",

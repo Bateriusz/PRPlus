@@ -1,6 +1,6 @@
 # PRPlus — Polskie Radio Plus
 
-The [artwork-led archive interface](docs/UI_DESIGN.md) adds Home, Audycje, Favourites and History tabs, global search, dark/light/system appearance and a persistent player with real playback time.
+The [artwork-led archive interface](docs/UI_DESIGN.md) adds Home, Audycje, Favourites and History tabs, global search, dark/light/system appearance and a persistent player with real playback time. Home shows programmes immediately after the directory splash; [programme images](docs/ARTWORK.md) are shared by all episodes with offline original-cover fallbacks.
 
 PRPlus is an independent, unofficial native Android application intended to restore convenient access to archived Polish Radio broadcasts. It was inspired by archived music programmes, especially Trójka's *Rocka klasyka według Wiernika* and *Strefa Dread*, and complements the Rolls & Rocks project.
 
@@ -8,7 +8,7 @@ PRPlus is an independent, unofficial native Android application intended to rest
 
 - Automatically index all archived programmes and episodes discoverable through the authorized archive infrastructure identified using both reference programmes, not just Trójka or music shows.
 - Browse stations, archived programmes and episodes.
-- Search the entire indexed archive from the home screen without first choosing a station; search programme/episode titles, presenter and broadcast date where source metadata permits. Show index freshness and incomplete coverage.
+- Search indexed programmes across all stations by programme title or presenter. Open a programme to browse its episodes. Global catalogue freshness, progress and recovery are available under Settings → Stan katalogu → Wyświetl; station surfaces display official logos with local fallbacks.
 - Play authorized archived audio directly from its source, including background playback, seeking and media controls.
 - Keep favourites, listening history and resume positions locally.
 
@@ -16,7 +16,7 @@ PRPlus does not cover live radio, audio rehosting, mandatory accounts, music rec
 
 ## Project status
 
-The [public catalogue pilot](docs/ARCHIVE_PUBLIC.md) observes official programme pages and verifies sampled public MP3 file paths for both reference programmes. It is opt-in, does not play or save recordings, and cannot prove exhaustive archive coverage. The [Polish browsing and link-import UI](docs/ARCHIVE_BROWSER.md) contacts Polish Radio only after explicit foreground confirmation. The [archive player](docs/PLAYBACK.md) streams a selected indexed MP3 directly from the public HTTPS media host after an explicit Play action. Deterministic CI uses synthetic fixtures.
+The [public catalogue pilot](docs/ARCHIVE_PUBLIC.md) observes official programme pages and verifies sampled public MP3 file paths for both reference programmes. It is opt-in, does not play or save recordings, and cannot prove exhaustive archive coverage. The [foreground catalogue](docs/ARCHIVE_SYNC.md) automatically refreshes station and programme directories on ordinary launch, then indexes episode metadata while you browse. [Shared links](docs/ARCHIVE_BROWSER.md) still require explicit import confirmation. The [archive player](docs/PLAYBACK.md) streams a selected indexed MP3 directly from the public HTTPS media host after an explicit Play action. Deterministic CI uses synthetic fixtures.
 
 The app uses Kotlin, Jetpack Compose, Material 3 and Gradle Kotlin DSL. The metadata catalogue uses SQLite FTS and OkHttp (HTTPS only). Media3 owns audio playback, the media session and the foreground notification. Android CI builds the app and runs tests on a pinned Android emulator.
 

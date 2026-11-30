@@ -7,6 +7,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.hasTestTag
@@ -29,6 +30,7 @@ import android.os.Bundle
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
@@ -45,6 +47,7 @@ import pl.prplus.archive.catalog.BroadcastTime
 import pl.prplus.archive.catalog.EntryKey
 import pl.prplus.archive.catalog.EntryKind
 import pl.prplus.archive.catalog.Episode
+import pl.prplus.archive.catalog.DirectoryObservation
 import pl.prplus.archive.catalog.IndexCoverage
 import pl.prplus.archive.catalog.IndexStatus
 import pl.prplus.archive.catalog.PolishSearch
@@ -155,8 +158,14 @@ class ArchiveBrowserUiTest {
         show("Zapiski z północy")
         ui.onNodeWithTag("archive-back").performClick()
         input("archive-query", "2024-04-05")
-        clickRow("wiernik-old")
-        show("Wieczorne granie")
+        show("Brak wyników w zapisanym katalogu.")
+        input("archive-query", "Wieczorne granie")
+        show("Brak wyników w zapisanym katalogu.")
+        input("archive-query", "Strefa Dread")
+        ui.onNodeWithTag("row:dread-episode").assertDoesNotExist()
+        clickRow("dread")
+        ui.onNodeWithTag("archive-screen").performScrollToNode(hasTestTag("row:dread-episode"))
+        ui.onNodeWithTag("row:dread-episode").assertIsDisplayed()
     }
 
     @Test
@@ -313,6 +322,11 @@ class ArchiveBrowserUiTest {
             ui.onNodeWithTag("programme-fetch").performClick()
             finishFirstPage.complete(Unit)
             ui.waitUntil(12_000) { secondBatch.isCompleted }
+            ui.onNodeWithTag("archive-screen").performScrollToIndex(0)
+            ui.onNodeWithTag("archive-import-progress").assertDoesNotExist()
+            ui.onNodeWithText("Zatrzymaj").assertDoesNotExist()
+            ui.onNodeWithTag("archive-screen").performScrollToNode(hasTestTag("programme-fetch"))
+            ui.onNodeWithTag("programme-fetch").assertIsEnabled()
             ui.runOnIdle {
                 assertEquals(listOf("global:1", "selected:1", "selected:2", "selected:3", "global:2"), events.take(5))
                 assertEquals(6, selectedPages)
@@ -331,13 +345,157 @@ class ArchiveBrowserUiTest {
     }
 
     @Test
+    fun failedSelectionKeepsItsReceiptAndStoppingARetryLeavesGlobalWorkRunning() {
+        val base = Fixture()
+        val globalStarted = List(3) { CompletableDeferred<Unit>() }
+        val globalRelease = List(3) { CompletableDeferred<Unit>() }
+        val retryStarted = CompletableDeferred<Unit>()
+        val retryCancelled = CompletableDeferred<Unit>()
+        var global = 0
+        var selected = 0
+        val data = object : ArchiveBrowserData by base {
+            override suspend fun programmeImport(programme: ArchiveRow) =
+                ProgrammeImportInfo(Fixture.PROGRAMME_LINK, base.status(), 0)
+            override suspend fun refresh(restart: Boolean): IndexStatus {
+                val page = global++
+                globalStarted[page].complete(Unit)
+                globalRelease[page].await()
+                return base.status().copy(checkpoint = if (page < 2) "next" else null)
+            }
+            override suspend fun import(preview: ArchiveLinkPreview, restart: Boolean): ArchiveImport {
+                if (++selected == 1) return ArchiveImport(base.status().copy(failure = SourceFailure.INVALID_METADATA), null)
+                retryStarted.complete(Unit)
+                try { awaitCancellation() } finally { retryCancelled.complete(Unit) }
+            }
+        }
+        val session = ArchiveBrowserModel(data)
+        try {
+            ui.setContent { PRPlusTheme { ArchiveBrowserScreen(session) } }
+            ui.runOnIdle { session.discover() }
+            ui.waitUntil(8_000) { globalStarted[0].isCompleted }
+            ui.runOnIdle { session.open(ArchiveRow(base.knownProgramme)) }
+            fun fetch() {
+                ui.onNodeWithTag("archive-screen").performScrollToNode(hasTestTag("programme-fetch"))
+                ui.onNodeWithTag("programme-fetch").assertIsEnabled().performClick()
+            }
+            ui.waitUntil(8_000) { session.state.value.programmeImport != null }
+            fetch()
+            globalRelease[0].complete(Unit)
+            ui.waitUntil(8_000) { globalStarted[1].isCompleted }
+            ui.onNodeWithTag("archive-screen").performScrollToIndex(0)
+            ui.onNodeWithTag("archive-import-progress").assertDoesNotExist()
+            ui.onNodeWithText("Zatrzymaj").assertDoesNotExist()
+            show("Nie udało się odczytać wszystkich stron. Zapisane odcinki nadal są dostępne.")
+            fetch()
+            globalRelease[1].complete(Unit)
+            ui.waitUntil(8_000) { retryStarted.isCompleted }
+            clickText("Zatrzymaj")
+            ui.waitUntil(8_000) { retryCancelled.isCompleted && globalStarted[2].isCompleted }
+            ui.runOnIdle { assertEquals(ArchiveWork.DISCOVERY, session.state.value.work) }
+            ui.onNodeWithTag("archive-screen").performScrollToIndex(0)
+            ui.onNodeWithTag("archive-import-progress").assertDoesNotExist()
+            ui.onNodeWithText("Zatrzymaj").assertDoesNotExist()
+            globalRelease[2].complete(Unit)
+            ui.waitUntil(8_000) { session.state.value.work == null }
+            ui.runOnIdle { assertEquals(3, global); assertEquals(2, selected) }
+        } finally { ui.runOnIdle { session.viewModelScope.cancel() } }
+    }
+
+    @Test
+    fun rotationAfterACommittedDirectoryBeforeResponseDoesNotPrepareOrRequestItAgain() {
+        val base=Fixture()
+        val committed=CompletableDeferred<Unit>()
+        val received=CompletableDeferred<Unit>()
+        var prepared=0
+        var currentTicket=0
+        val data=object : ArchiveBrowserData by base {
+            override suspend fun prepareDirectories(gapsOnly: Boolean) { prepared++ }
+            override suspend fun refreshDirectory(newAttempt: Boolean): DirectoryObservation {
+                assertTrue(!newAttempt)
+                if (++currentTicket == 1) {
+                    committed.complete(Unit)
+                    awaitCancellation()
+                }
+                received.complete(Unit)
+                return DirectoryObservation(base.status(),0,2,3,0,0)
+            }
+        }
+        val browser=ArchiveBrowserModel(data)
+        try {
+            ui.setContent { PRPlusTheme { ArchiveBrowserScreen(browser) } }
+            ui.runOnIdle { browser.armStartup(true); browser.foregroundStarted() }
+            ui.waitUntil(8_000) { committed.isCompleted }
+            ui.runOnIdle { browser.foregroundStopped(recreating=true); browser.foregroundStarted() }
+            ui.waitUntil(8_000) { received.isCompleted && browser.state.value.startup == null }
+            assertEquals(1,prepared)
+            assertEquals(2,currentTicket)
+        } finally { ui.runOnIdle { browser.viewModelScope.cancel() } }
+    }
+
+    @Test
+    fun fastDirectoryRetrySignalsEpisodeHandoffEvenWithoutAnIntermediateComposeFrame() {
+        val base = Fixture()
+        val recovered = CompletableDeferred<Unit>()
+        var episodePending = false
+        val data = object : ArchiveBrowserData by base {
+            override suspend fun refreshDirectory(newAttempt: Boolean) =
+                DirectoryObservation(base.status(), 0, 1, 1, 0, 1)
+            override suspend fun prepareEpisodeGaps() { episodePending = true }
+            override suspend fun hasEpisodeWork() = episodePending
+            override suspend fun refreshEpisodes(): IndexStatus {
+                episodePending = false
+                recovered.complete(Unit)
+                return base.status()
+            }
+        }
+        val browser = ArchiveBrowserModel(data)
+        try {
+            ui.setContent { PRPlusTheme { ArchiveBrowserScreen(browser) } }
+            ui.runOnIdle { browser.armStartup(true); browser.foregroundStarted() }
+            ui.waitUntil(8_000) {
+                val state = browser.state.value
+                state.startup == null && state.contentReady && state.startupRecovery &&
+                    !state.episodeHandoffPending && state.work == null
+            }
+            assertTrue(!recovered.isCompleted)
+            ui.runOnIdle { browser.discover() } // Fixture commits both short directory operations without suspension.
+            ui.waitUntil(8_000) { recovered.isCompleted }
+        } finally { ui.runOnIdle { browser.viewModelScope.cancel() } }
+    }
+
+    @Test
+    fun startupBudgetCancelsAnUnresponsiveDirectoryAndShowsLocalFallback() {
+        val base=Fixture()
+        val sourceStarted=CompletableDeferred<Unit>()
+        val sourceCancelled=CompletableDeferred<Unit>()
+        val data=object : ArchiveBrowserData by base {
+            override suspend fun refreshDirectory(newAttempt: Boolean): DirectoryObservation {
+                sourceStarted.complete(Unit)
+                try { awaitCancellation() } finally { sourceCancelled.complete(Unit) }
+            }
+        }
+        val browser=ArchiveBrowserModel(data,startupBudgetMillis=500)
+        try {
+            ui.setContent { PRPlusTheme { ArchiveBrowserScreen(browser) } }
+            ui.runOnIdle { browser.armStartup(true); browser.foregroundStarted() }
+            ui.waitUntil(8_000) { sourceStarted.isCompleted && sourceCancelled.isCompleted && browser.state.value.startup == null }
+            assertTrue(browser.state.value.startupRecovery)
+            ui.onNodeWithTag("archive-tab-home").assertIsDisplayed()
+        } finally { ui.runOnIdle { browser.viewModelScope.cancel() } }
+    }
+
+    @Test
     fun offlineRefreshShowsCachedRowsAndCanBeRetried() {
         launch()
-        clickText("Indeksuj publiczny katalog")
-        show("Brak połączenia. Zapisane wyniki nadal są dostępne.")
+        ui.runOnIdle { model.discover() } // exercise the old recovery flow, not a manual Home start button
+        ui.waitUntil(8_000) { model.state.value.work == null && !model.state.value.loading }
+        ui.onNodeWithText("Brak połączenia. Zapisane wyniki nadal są dostępne.").assertDoesNotExist()
         awaitContent()
         ui.onNodeWithTag("archive-screen").performScrollToNode(hasTestTag("row:third"))
         ui.onNodeWithTag("row:third").assertIsDisplayed()
+        ui.onNodeWithTag("archive-settings").performClick()
+        clickText("Wyświetl")
+        show("Brak połączenia. Zapisane wyniki nadal są dostępne.")
         clickText("Spróbuj ponownie")
         show("Katalog częściowy. Nie wszystkie audycje są ujęte w zapisanym katalogu.")
         ui.onAllNodesWithText("Brak połączenia. Zapisane wyniki nadal są dostępne.").assertCountEquals(0)
@@ -370,17 +528,29 @@ class ArchiveBrowserUiTest {
     }
 
     @Test
-    fun homePersonalUpdatesDoNotRequeryStatusOrResortTheArchive() {
+    fun homeFavouritesUpdateWithoutRereadingTheProgrammeCatalogue() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val name = "prp10-shelf-${UUID.randomUUID()}.db"
         val store = PersonalLibraries.get(context, name)
         try {
             launch(store)
-            val before = ui.runOnIdle { fixture.statusCalls to fixture.globalEpisodeReads }
-            assertEquals(1 to 1, before)
+            ui.waitUntil(8_000) { model.state.value.homeLibraryReady }
+            fun assertSingleCatalogueLoad() = ui.runOnIdle {
+                assertEquals("Home reads catalogue status once", 1, fixture.statusCalls)
+                // Programme-first Home must neither scan episodes nor reload the archive for a Room update.
+                assertEquals(mapOf(EntryKind.STATION to 1, EntryKind.PROGRAMME to 1), fixture.globalRowReads)
+            }
+            val programmes = ui.runOnIdle {
+                val shelves = model.state.value.shelves
+                assertTrue(shelves.favourites.isEmpty())
+                assertTrue(shelves.programmes.isNotEmpty())
+                shelves.programmes
+            }
+            assertSingleCatalogueLoad()
             runBlocking { store.toggleFavourite(fixture.knownProgramme) }
             ui.waitUntil(8_000) { model.state.value.shelves.favourites.any { it.id == fixture.knownProgramme.id } }
-            assertEquals(before, ui.runOnIdle { fixture.statusCalls to fixture.globalEpisodeReads })
+            assertSingleCatalogueLoad()
+            assertEquals(programmes, ui.runOnIdle { model.state.value.shelves.programmes })
         } finally {
             ui.runOnIdle { model.viewModelScope.cancel() }
             runBlocking { PersonalLibraries.takeForTest(name)?.close() }
@@ -540,7 +710,7 @@ class ArchiveBrowserUiTest {
         private var failure: SourceFailure? = null
         var fourthRowsGate: CompletableDeferred<Unit>? = null
         var statusCalls = 0
-        var globalEpisodeReads = 0
+        val globalRowReads = mutableMapOf<EntryKind, Int>()
 
         override suspend fun status(): IndexStatus {
             statusCalls++
@@ -565,7 +735,7 @@ class ArchiveBrowserUiTest {
                     ArchiveRow(Episode(id("${parent.id.sourceKey}-$it"), parent.id, "Episode $it"))
                 }
             }
-            if (kind == EntryKind.EPISODE && parent == null) globalEpisodeReads++
+            if (parent == null) globalRowReads[kind] = globalRowReads.getOrDefault(kind, 0) + 1
             if (kind == EntryKind.PROGRAMME && parent?.id == fourth.id) fourthRowsGate?.await()
             return indexed.filter {
                 it.key.kind == kind && when (it) {
@@ -587,7 +757,7 @@ class ArchiveBrowserUiTest {
                 val words = PolishSearch.document(entry.title, (entry as? Programme)?.presenters.orEmpty().joinToString(" ")).split(' ')
                 val at = (entry as? Episode)?.broadcastTime?.local?.toLocalDate()
                 val dates = at?.let(PolishSearch::broadcastTerms).orEmpty().split(' ')
-                entry !is Station && match.all { term ->
+                entry is Programme && match.all { term ->
                     val word = term.substringAfter(':').trimEnd('*')
                     if (term.startsWith("search_terms:")) words.any { it.startsWith(word) }
                     else word in dates

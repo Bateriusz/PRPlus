@@ -23,7 +23,7 @@ class PublicRadioArchive private constructor(
     private val serial = Mutex()
     private val cached = mutableMapOf<PublicStationDirectory, PublicDirectoryPage>()
 
-    /** No requests occur until an app screen or caller explicitly asks for a bounded pass. */
+    /** Explicit recovery retrieves one bounded pass; launch uses the two bounded stage APIs below. */
     suspend fun refresh(
         repository: ArchiveRepository,
         maxPages: Int = 12,
@@ -32,6 +32,36 @@ class PublicRadioArchive private constructor(
         require(maxPages in 1..40)
         return advance(repository, null, maxPages, restart)
     }
+
+    /** One local transaction, separate from the cancellable network phase. */
+    internal suspend fun prepareDirectories(repository: ArchiveRepository, gapsOnly: Boolean = false) =
+        repository.publicIndex { prepareDirectories(directories, gapsOnly) }
+
+    /** Measures committed directory progress; the episode queue cannot be selected here. */
+    internal suspend fun refreshDirectory(repository: ArchiveRepository, newAttempt: Boolean): DirectoryObservation =
+        dispatch.withLock {
+            val now = clock.instant()
+            val ticket = repository.publicIndex {
+                choosePublicWork(directories, null, newAttempt, PublicWorkPartition.DIRECTORIES)
+            }
+            val before = repository.publicIndex { directoryObservation(directories.size, now) }
+            if (ticket == null || before.index.retryNotBefore?.isAfter(now) == true) return@withLock before
+            check(ticket.category == 0)
+            val work = plannedSource(ticket)
+            val result = repository.synchronize(work, RefreshMode.OBSERVATIONAL, restart = true, maxPages = 1)
+            val view = repository.publicIndex { directoryObservation(directories.size, clock.instant()) }
+            if (result.failure == null || result.failure == SourceFailure.INVALID_METADATA) view
+            else view.copy(index = view.index.copy(failure = result.failure, retryNotBefore = result.retryNotBefore))
+        }
+
+    internal suspend fun refreshEpisodes(repository: ArchiveRepository): IndexStatus =
+        advance(repository, null, 1, false, PublicWorkPartition.EPISODES)
+
+    internal suspend fun prepareEpisodeGaps(repository: ArchiveRepository) =
+        repository.publicIndex { prepareEpisodeGaps() }
+
+    internal suspend fun hasEpisodeWork(repository: ArchiveRepository): Boolean =
+        repository.publicIndex { hasEpisodeWork() }
 
     /**
      * Import an exact, user-supplied publisher programme or episode link without
@@ -81,11 +111,12 @@ class PublicRadioArchive private constructor(
 
     private suspend fun advance(
         repository: ArchiveRepository, selected: PublicCatalogueLink?, maxPages: Int, restart: Boolean,
+        partition: PublicWorkPartition = PublicWorkPartition.ALL,
     ): IndexStatus = dispatch.withLock {
         val initial = repository.publicIndex { publicStatus(selected,clock.instant()) }
         if (initial.retryNotBefore?.isAfter(clock.instant()) == true) return@withLock initial
         repeat(maxPages) { i ->
-            val ticket = repository.publicIndex { choosePublicWork(directories, selected, i == 0 && restart) }
+            val ticket = repository.publicIndex { choosePublicWork(directories, selected, i == 0 && restart, partition) }
                 ?: return@withLock repository.publicIndex { publicStatus(selected,clock.instant()) }
             val work = plannedSource(ticket)
             val result = repository.synchronize(work, RefreshMode.OBSERVATIONAL, restart = true, maxPages = 1)
@@ -124,7 +155,7 @@ class PublicRadioArchive private constructor(
                 val programme = PublicProgrammeLink(ticket.category,ticket.path)
                 val listing = PublicCatalogueHtml.episodes(html,station,programme,ticket.page)
                 receipt = PublicPageReceipt(ticket,reported = listing.reportedTotal,articles = listing.episodes.map { it.id.sourceKey })
-                listOf(station.entry(),checkNotNull(programme.copy(title=listing.showName).entry(station))) + listing.episodes
+                listOf(station.entry(),checkNotNull(programme.copy(title=listing.showName, artworkRef=listing.artworkRef).entry(station))) + listing.episodes
             }
             ArchiveReply.Page(CONTRACT_VERSION,entries,null)
         } catch (failure: PublicCatalogueRejection) {
@@ -180,7 +211,7 @@ class PublicRadioArchive private constructor(
                     episodeObserved(entry.episode.key)
                     return@fetchSafely ArchiveReply.Page(
                         CONTRACT_VERSION,
-                        base + checkNotNull(link.programme.copy(title = entry.showName).entry(link.station)) + entry.episode,
+                        base + checkNotNull(link.programme.copy(title = entry.showName, artworkRef = entry.artworkRef).entry(link.station)) + entry.episode,
                         null,
                     )
                 }
@@ -190,7 +221,7 @@ class PublicRadioArchive private constructor(
                 val listing = PublicCatalogueHtml.episodes(transport.read(path, clock), link.station, link.programme, cursor.page)
                 confirmSameTotal(cursor.reportedTotal, listing.reportedTotal)
                 val entries = if (cursor.page == 1) {
-                    base + checkNotNull(link.programme.copy(title = listing.showName).entry(link.station)) + listing.episodes
+                    base + checkNotNull(link.programme.copy(title = listing.showName, artworkRef = listing.artworkRef ?: link.programme.artworkRef).entry(link.station)) + listing.episodes
                 } else listing.episodes
                 val next = if (cursor.page * EPISODES_PER_PAGE < listing.reportedTotal) {
                     DirectProgrammeCursor(cursor.page + 1, listing.reportedTotal).encode()
@@ -266,14 +297,15 @@ class PublicRadioArchive private constructor(
         val next = if (cursor.page * EPISODES_PER_PAGE < listing.reportedTotal) {
             cursor.copy(page = cursor.page + 1, reportedTotal = listing.reportedTotal)
         } else nextProgramme
-        return page(
-            // Programme metadata from each directory was previously committed. A known historical
-            // link omitted by the directory is given a title only from its own published listing.
-            entries = if (programme.title == null && cursor.page == 1) {
-                listOf(checkNotNull(programme.copy(title = listing.showName).entry(station))) + listing.episodes
-            } else listing.episodes,
-            cursor = next,
-        )
+        // The directory may supply a title (including a historical supplement) but no cover.
+        // Enrich from the already-fetched first page; a missing image is not a withdrawal.
+        val enriched = if (cursor.page == 1) {
+            programme.copy(
+                title = programme.title ?: listing.showName,
+                artworkRef = listing.artworkRef ?: programme.artworkRef,
+            ).takeIf { it != programme }?.entry(station)
+        } else null
+        return page(if (enriched == null) listing.episodes else listOf(enriched) + listing.episodes, next)
     }
 
     private fun confirmSameTotal(expected: Int?, actual: Int) {
@@ -330,6 +362,11 @@ internal val PUBLIC_DIRECTORIES = listOf(
             "/trojka/audycje/rocka-klasyka-wedlug-wiernika,9101",
             "/trojka/audycje/strefa-dread,11445",
         ),
+        // Verified programme identity from the PRP-4/12 public page observations.
+        historicalTitles = mapOf(
+            9101 to "Rocka klasyka według Wiernika",
+            11445 to "Strefa Dread",
+        ),
     ),
     PublicStationDirectory("jedynka", "Jedynka"),
     PublicStationDirectory("dwojka", "Dwójka"),
@@ -353,6 +390,7 @@ internal data class PublicStationDirectory(
     val id: String,
     val title: String,
     val historicalLinks: List<String> = emptyList(),
+    val historicalTitles: Map<Int, String> = emptyMap(),
 ) {
     val path: String get() = "/$id/audycje"
     fun stationId() = ArchiveId(PublicRadioArchive.NAMESPACE, id)
@@ -364,6 +402,8 @@ internal data class PublicProgrammeLink(
     val path: String,
     val title: String? = null,
     val presenters: List<String> = emptyList(),
+    val supplemental: Boolean = false,
+    val artworkRef: String? = null,
 ) {
     fun programmeId(station: PublicStationDirectory) = ArchiveId(
         PublicRadioArchive.NAMESPACE, "${station.id}:$category",
@@ -373,7 +413,7 @@ internal data class PublicProgrammeLink(
         Programme(programmeId(station), station.stationId(), it, presenters, provenance())
     }
 
-    fun provenance() = ArchiveProvenance(path)
+    fun provenance() = ArchiveProvenance(path, artworkRef)
 }
 
 internal data class PublicDirectoryPage(val programmes: List<PublicProgrammeLink>) {

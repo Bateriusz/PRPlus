@@ -15,6 +15,17 @@ internal data class PublicPageReceipt(
 
 internal interface PlannedObservation : ScopedObservation { val ticket: PublicTicket; val receipt: PublicPageReceipt? }
 
+internal enum class PublicWorkPartition { ALL, DIRECTORIES, EPISODES }
+
+internal data class DirectoryObservation(
+    val index: IndexStatus,
+    val remaining: Int,
+    val refreshedStations: Int,
+    val refreshedProgrammes: Int,
+    val supplementalPending: Int,
+    val directoryGaps: Int,
+)
+
 /**
  * SQLite is the queue: no directory array indexes, in-memory checkpoints, or cursor chains.
  * Missing public_page rows have never been admitted; a NULL outcome is pending, OK is observed,
@@ -36,6 +47,9 @@ internal object PublicLedger {
         db.execSQL("CREATE INDEX IF NOT EXISTS public_article_page ON public_seen(station,category,article,page)")
         db.execSQL("""CREATE TABLE IF NOT EXISTS public_repair(station TEXT,category INTEGER,attempts INTEGER NOT NULL,
             PRIMARY KEY(station,category), FOREIGN KEY(station,category) REFERENCES public_lane(station,category))""")
+        db.execSQL("""CREATE TABLE IF NOT EXISTS public_directory_listing(
+            station TEXT NOT NULL, category INTEGER NOT NULL, supplemental INTEGER NOT NULL,
+            PRIMARY KEY(station,category))""")
         db.execSQL("CREATE INDEX IF NOT EXISTS public_queue ON public_page(outcome,(category!=0),page,station,category)")
         db.execSQL("CREATE INDEX IF NOT EXISTS public_selected ON public_page(station,category,outcome,page)")
     }
@@ -101,8 +115,51 @@ internal object PublicLedger {
         } else db.execSQL("UPDATE public_page SET outcome=NULL WHERE $where",args)
     }
 
-    fun choose(db: SQLiteDatabase, directories: List<PublicStationDirectory>, selected: PublicCatalogueLink?, restart: Boolean): PublicTicket? {
-        val where = if (selected == null) "1" else "p.station=? AND p.category=?"
+    fun prepareDirectories(db: SQLiteDatabase, directories: List<PublicStationDirectory>, gapsOnly: Boolean = false) {
+        directories.forEach { admit(db, it.id, 0, it.path) }
+        val filter = if (gapsOnly) " AND outcome!='OK'" else ""
+        db.execSQL("UPDATE public_page SET outcome=NULL WHERE category=0$filter")
+    }
+
+    /** Explicit startup recovery also reopens failed episode tickets, never successful siblings. */
+    fun prepareEpisodeGaps(db: SQLiteDatabase) {
+        val gap = "outcome NOT IN ('LEGACY','OK')"
+        db.execSQL("""DELETE FROM public_repair WHERE EXISTS (
+            SELECT 1 FROM public_page p WHERE p.station=public_repair.station
+            AND p.category=public_repair.category AND p.category!=0 AND p.$gap
+        )""")
+        val structuralTail = """EXISTS (SELECT 1 FROM public_page tail
+            WHERE tail.station=public_page.station AND tail.category=public_page.category AND tail.page>1
+            AND tail.outcome IN ('INVALID_METADATA','COVERAGE_MISMATCH','REVISION_CHANGED'))"""
+        // A migrated anchor can have a previous denominator but no stored membership.
+        // In this explicit structural replay, previously verified siblings cannot be
+        // tied to the new anchor. Reopen those siblings now, without touching unrelated
+        // lanes or the normal migration's tail-first work order.
+        db.execSQL("""UPDATE public_page SET outcome=NULL WHERE category!=0 AND page>1 AND outcome='OK'
+            AND EXISTS (SELECT 1 FROM public_page anchor
+                JOIN public_lane l ON l.station=anchor.station AND l.category=anchor.category
+                WHERE anchor.station=public_page.station AND anchor.category=public_page.category
+                AND anchor.page=1 AND anchor.outcome IN ('OK','LEGACY') AND l.reported IS NOT NULL)
+            AND NOT EXISTS (SELECT 1 FROM public_seen first
+                WHERE first.station=public_page.station AND first.category=public_page.category AND first.page=1)
+            AND $structuralTail""")
+        // A structural tail failure can mean the broadcaster shortened the listing.
+        // Confirm the current total once via only the affected programme's first page.
+        db.execSQL("""UPDATE public_page SET outcome=NULL WHERE category!=0 AND page=1 AND outcome IN ('OK','LEGACY')
+            AND $structuralTail""")
+        db.execSQL("UPDATE public_page SET outcome=NULL WHERE category!=0 AND $gap")
+    }
+
+    fun choose(
+        db: SQLiteDatabase, directories: List<PublicStationDirectory>, selected: PublicCatalogueLink?, restart: Boolean,
+        partition: PublicWorkPartition = PublicWorkPartition.ALL,
+    ): PublicTicket? {
+        require(selected == null || partition == PublicWorkPartition.ALL)
+        val where = if (selected != null) "p.station=? AND p.category=?" else when (partition) {
+            PublicWorkPartition.ALL -> "1"
+            PublicWorkPartition.DIRECTORIES -> "p.category=0"
+            PublicWorkPartition.EPISODES -> "p.category!=0"
+        }
         val args = if (selected == null) emptyArray() else arrayOf(selected.station.id, selected.programme.category.toString())
         if (selected == null) {
             directories.forEach { admit(db,it.id,0,it.path) }
@@ -114,10 +171,19 @@ internal object PublicLedger {
                 return PublicTicket(selected.station, selected.programme.category, selected.programme.path, 1)
             }
         }
-        if (restart) reset(db, where.replace("p.",""), args)
+        if (restart) {
+            if (partition == PublicWorkPartition.DIRECTORIES) {
+                // A new foreground launch refreshes each supported directory once. Do
+                // not reset any episode ticket, stage or failure recovery checkpoint.
+                prepareDirectories(db, directories)
+            } else reset(db, where.replace("p.",""), args)
+        }
         fun next(predicate: String): PublicTicket? = db.rawQuery("""SELECT p.station,p.category,l.path,p.page FROM public_page p
             JOIN public_lane l USING(station,category) WHERE $where AND $predicate
-            ORDER BY (p.category!=0),p.page,p.station,p.category LIMIT 1""", args).use {
+            ORDER BY (p.category!=0),p.page,
+            CASE WHEN p.page=1 AND EXISTS (SELECT 1 FROM public_directory_listing d
+                WHERE d.station=p.station AND d.category=p.category AND d.supplemental=1) THEN 0 ELSE 1 END,
+            p.station,p.category LIMIT 1""", args).use {
             if (!it.moveToFirst()) null else PublicTicket(
                 directories.single { station -> station.id == it.getString(0) }, it.getInt(1), it.getString(2), it.getInt(3),
             )
@@ -142,7 +208,11 @@ internal object PublicLedger {
             changedRoute(db,key)
         }
         if (receipt.gap == null) {
+            if (t.category == 0) db.delete("public_directory_listing", "station=?", arrayOf(t.station.id))
             for (programme in receipt.programmes) {
+                db.execSQL("INSERT INTO public_directory_listing VALUES(?,?,?)",
+                    arrayOf<Any>(t.station.id, programme.category, if (programme.supplemental || programme.title == null) 1 else 0))
+
                 val child = arrayOf(t.station.id, programme.category.toString())
                 admit(db,t.station.id,programme.category,programme.path)
                 // The current directory can publish a renamed route. Keep stable category identity
@@ -166,11 +236,26 @@ internal object PublicLedger {
                 // A repeat article on two different offsets is direct evidence of a moving page
                 // boundary, even when total stayed constant. Revisit earlier pages as well.
                 val ids = receipt.articles.distinct()
+                // An anchor being revalidated can change membership without changing its
+                // total or overlapping the old tail. These offset pages no longer form one
+                // coherent observation, even if each page would parse successfully alone.
+                val previousFirstPage = if (t.page == 1 && previousTotal != null) db.rawQuery(
+                    "SELECT article FROM public_seen WHERE station=? AND category=? AND page=1", key,
+                ).use { rows -> buildSet { while (rows.moveToNext()) add(rows.getString(0)) } } else emptySet()
+                val changedFirstPage = previousFirstPage.isNotEmpty() && previousFirstPage != ids.toSet()
+                // The v4 cursor proves which offset to try first, not that accepting a
+                // later first page certifies previously observed siblings. Bind this anchor
+                // once, then reconcile only its own lane if those siblings need proof.
+                val boundAfterVerifiedSibling = t.page == 1 && previousTotal != null &&
+                    previousFirstPage.isEmpty() && db.rawQuery("""SELECT 1 FROM public_page
+                        WHERE station=? AND category=? AND page>1 AND outcome='OK' LIMIT 1""",
+                        key,
+                    ).use { it.moveToFirst() }
                 val overlaps = ids.isNotEmpty() && db.rawQuery("""SELECT 1 FROM public_seen s
                     JOIN public_page p USING(station,category,page) WHERE s.station=? AND s.category=?
                     AND s.page!=? AND p.outcome='OK' AND s.article IN (${ids.joinToString(",") { "?" }})
                     LIMIT 1""",arrayOf(*key,t.page.toString(),*ids.toTypedArray())).use { it.moveToFirst() }
-                if (changed || overlaps || ids.size != receipt.articles.size) {
+                if (changed || changedFirstPage || boundAfterVerifiedSibling || overlaps || ids.size != receipt.articles.size) {
                     val attempts = db.rawQuery("SELECT attempts FROM public_repair WHERE station=? AND category=?",key).use {
                         if (it.moveToFirst()) it.getInt(0) else 0
                     }
@@ -193,6 +278,26 @@ internal object PublicLedger {
         }
         db.execSQL("UPDATE public_page SET outcome=?, observed_at=? WHERE station=? AND category=? AND page=?",
             arrayOf<Any>(receipt.gap?.name ?: "OK", now.toEpochMilli(), *key, t.page))
+    }
+
+    /** Report one directory attempt, independent of its programme episode backlog. */
+    fun directoryObservation(db: SQLiteDatabase, index: IndexStatus, directoryCount: Int): DirectoryObservation {
+        val progress = db.rawQuery("""SELECT COUNT(CASE WHEN outcome='OK' THEN 1 END),
+            COUNT(CASE WHEN outcome IS NOT NULL AND outcome!='OK' THEN 1 END)
+            FROM public_page WHERE category=0""", null).use {
+            it.moveToFirst()
+            it.getInt(0) to it.getInt(1)
+        }
+        val listed = db.rawQuery("""SELECT COUNT(CASE WHEN l.supplemental=0 OR e.row_id IS NOT NULL THEN 1 END),
+            COUNT(CASE WHEN l.supplemental=1 AND e.row_id IS NULL THEN 1 END)
+            FROM public_directory_listing l JOIN public_page p ON p.station=l.station AND p.category=0 AND p.outcome='OK'
+            LEFT JOIN archive_entry e ON e.source=? AND e.kind='PROGRAMME' AND e.source_id=l.station||':'||l.category""",
+            arrayOf(index.namespace.value)).use {
+            it.moveToFirst()
+            it.getInt(0) to it.getInt(1)
+        }
+        return DirectoryObservation(index, (directoryCount - progress.first - progress.second).coerceAtLeast(0),
+            progress.first, listed.first, listed.second, progress.second)
     }
 
     fun status(db: SQLiteDatabase, base: IndexStatus, selected: PublicCatalogueLink?): IndexStatus {
@@ -223,7 +328,12 @@ internal object PublicLedger {
                 it.getInt(7),it.getInt(8),it.getInt(11)), if (it.isNull(9)) null else Instant.ofEpochMilli(it.getLong(9)),
                 if (it.isNull(10)) null else SourceFailure.valueOf(it.getString(10)))
         }
-        val s = inventory.first
+        val supplemental = if (selected == null) db.rawQuery("""SELECT COUNT(*) FROM public_directory_listing l
+            LEFT JOIN archive_entry e ON e.source=? AND e.kind='PROGRAMME' AND e.source_id=l.station||':'||l.category
+            WHERE l.supplemental=1 AND e.row_id IS NULL""", arrayOf(base.namespace.value)).use {
+            it.moveToFirst(); it.getInt(0)
+        } else 0
+        val s = inventory.first.copy(supplementalPending = supplemental)
         val unconfirmed = selected != null && db.rawQuery("SELECT 1 FROM public_lane WHERE station=? AND category=? AND path=?",
             arrayOf(*args,selected.programme.path)).use { !it.moveToFirst() }
         return base.copy(

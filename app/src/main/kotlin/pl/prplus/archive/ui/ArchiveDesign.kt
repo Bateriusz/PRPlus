@@ -269,6 +269,7 @@ internal fun StationChips(
         items(stations, key = { it.key.id.sourceKey }) { station ->
             FilterChip(active == station.key.id.sourceKey, onClick = { select(station) },
                 label = { Text(station.entry.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                leadingIcon = { ArchiveEntryArtwork(station, Modifier.size(32.dp)) },
                 modifier = Modifier.heightIn(min = 48.dp).testTag("station-chip:${station.key.id.sourceKey}"))
         }
     }
@@ -292,7 +293,7 @@ internal fun FeaturedEpisode(
     ) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                ArchiveArtwork(row.programme ?: episode.title, Modifier.weight(.36f), episode.programme)
+                ArchiveArtwork(row.programme ?: episode.title, Modifier.weight(.36f), episode.programme, row.artworkRef)
                 Column(Modifier.weight(.64f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(stringResource(if (resumed) R.string.archive_continue_listening else R.string.archive_featured),
                         color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
@@ -323,6 +324,7 @@ internal fun FeaturedEpisode(
 
 internal data class ShelfTile(
     val id: String, val title: String, val artTitle: String, val note: String?, val programme: ArchiveId?,
+    val artworkRef: String? = null,
     val open: () -> Unit,
 )
 
@@ -347,7 +349,7 @@ internal fun ArtworkShelf(title: String, tag: String, scroll: LazyListState, til
                             .clickable(onClick = tile.open, role = Role.Button).testTag("tile:${tile.id}").padding(8.dp),
                         verticalArrangement = Arrangement.spacedBy(5.dp),
                     ) {
-                        ArchiveArtwork(tile.artTitle, Modifier.fillMaxWidth(), tile.programme)
+                        ArchiveArtwork(tile.artTitle, Modifier.fillMaxWidth(), tile.programme, tile.artworkRef)
                         Text(tile.title, style = MaterialTheme.typography.titleSmall,
                             maxLines = 2, overflow = TextOverflow.Ellipsis)
                         tile.note?.let { note -> Text(note, style = MaterialTheme.typography.bodySmall,

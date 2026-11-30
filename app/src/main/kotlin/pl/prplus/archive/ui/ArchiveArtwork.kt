@@ -1,6 +1,29 @@
 package pl.prplus.archive.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
+import android.content.Context
+import android.content.ContextWrapper
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.LifecycleOwner
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import pl.prplus.archive.playback.loadAppProgrammeArtwork
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import android.graphics.Bitmap
+import pl.prplus.archive.catalog.PublicArtwork
+import pl.prplus.archive.catalog.PublicStationLogos
+import pl.prplus.archive.catalog.PublicStationBranding
+import pl.prplus.archive.catalog.Station
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -21,13 +44,57 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import pl.prplus.archive.catalog.ArchiveId
 
-/** Original, decorative PRPlus artwork. It has no I/O and needs no downloaded assets. */
+/** Station artwork has its own identity and never inherits a programme image. */
 @Composable
-internal fun ArchiveArtwork(title: String, modifier: Modifier = Modifier, programme: ArchiveId? = null) {
+internal fun ArchiveEntryArtwork(row: ArchiveRow, modifier: Modifier = Modifier) {
+    val station = row.entry as? Station
+    ArchiveArtwork(row.programme ?: row.entry.title, modifier, row.artworkProgramme, row.artworkRef, station?.id)
+}
+
+/** A published image, with the original on-device cover as fallback. */
+@Composable
+internal fun ArchiveArtwork(
+    title: String, modifier: Modifier = Modifier, programme: ArchiveId? = null,
+    artworkRef: String? = null, station: ArchiveId? = null,
+) {
+    val reference = if (station != null) PublicStationLogos.reference(station)
+        else artworkRef?.takeIf { programme != null && PublicArtwork.url(it) != null }
+    val context = LocalContext.current
+    val owner = remember(context) { context.artworkLifecycleOwner() }
+    val scope = rememberCoroutineScope()
+    var bitmap by remember(reference) { mutableStateOf<Bitmap?>(null) }
+    DisposableEffect(reference, owner) {
+        var request: Job? = null
+        fun start() {
+            if (reference != null && bitmap == null && request?.isActive != true) {
+                request = scope.launch { bitmap = loadAppProgrammeArtwork(reference) }
+            }
+        }
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START -> start()
+                Lifecycle.Event.ON_STOP, Lifecycle.Event.ON_DESTROY -> request?.cancel()
+                else -> Unit
+            }
+        }
+        owner?.lifecycle?.addObserver(observer)
+        if (owner?.lifecycle?.currentState?.isAtLeast(Lifecycle.State.STARTED) == true) start()
+        onDispose {
+            owner?.lifecycle?.removeObserver(observer)
+            request?.cancel()
+        }
+    }
     val design = remember(programme, title) { programmeCoverDesign(programme, title) }
     val identity = programme?.let { Modifier.testTag(programmeCoverTag(it)) } ?: Modifier
-    Box(modifier.aspectRatio(1f).clip(RoundedCornerShape(14.dp))) {
-        Canvas(Modifier.matchParentSize().then(identity)) {
+    Box(modifier.aspectRatio(1f)) {
+        val image = bitmap
+        if (image != null) {
+            val tag = if (station != null) "published-station-art:${station.sourceKey}" else "published-programme-art"
+            Box(Modifier.matchParentSize().testTag(tag)) {
+                if (station != null) PublishedStationLogoFrame(image, station, Modifier.matchParentSize())
+                else PublishedArtworkFrame(image, Modifier.matchParentSize().then(identity))
+            }
+        } else Canvas(Modifier.matchParentSize().clip(RoundedCornerShape(14.dp)).then(identity)) {
             scale(size.width / 100f, size.height / 100f, pivot = Offset.Zero) {
                 when (design.motif) {
                     CoverMotif.VINYL_PICK -> vinylPick()
@@ -36,6 +103,33 @@ internal fun ArchiveArtwork(title: String, modifier: Modifier = Modifier, progra
                 }
             }
         }
+    }
+}
+
+// Resolved station brands include the actual background. A raw menu mark
+// falls back to the observed station color (neutral for the other three).
+@Composable
+internal fun PublishedStationLogoFrame(image: Bitmap, station: ArchiveId, modifier: Modifier = Modifier) {
+    val plate = PublicStationBranding.defaultBackground(station.sourceKey)?.let { Color(it) }
+        ?: if (station.sourceKey == "pr24") Color(0xff202124) else Color.White
+    PublishedArtworkFrame(image, modifier.background(plate))
+}
+
+// No fill or clip: Fit preserves every source pixel and the surrounding
+// surface remains visible through the unoccupied space and image alpha.
+@Composable
+internal fun PublishedArtworkFrame(image: Bitmap, modifier: Modifier = Modifier) {
+    Image(image.asImageBitmap(), contentDescription = null, modifier = modifier,
+        alignment = androidx.compose.ui.Alignment.Center, contentScale = ContentScale.Fit)
+}
+
+private fun Context.artworkLifecycleOwner(): LifecycleOwner? {
+    var current: Context = this
+    while (true) {
+        if (current is LifecycleOwner) return current
+        val next = (current as? ContextWrapper)?.baseContext ?: return null
+        if (next === current) return null
+        current = next
     }
 }
 

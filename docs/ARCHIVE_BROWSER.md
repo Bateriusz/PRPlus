@@ -1,12 +1,12 @@
 # Browsing the archive (PRP-5)
 
-The [artwork-led shell](UI_DESIGN.md) provides independent Home, Audycje, Favourites and History tabs. Top-bar Search still covers the full local index; the new shelves are bounded previews, not catalogue limits.
+The [artwork-led shell](UI_DESIGN.md) provides independent Home, Audycje, Favourites and History tabs. Top-bar Search covers programmes across all indexed stations; the new shelves are bounded previews, not catalogue limits.
 
-The Polish interface opens locally and does not refresh Polish Radio merely
-because the app was launched or shared a URL. All catalogue traffic follows
-an explicit foreground button press. Discovery can check up to eight
-directory pages per action. A confirmed single programme link follows
-its pages to the end, meets the source safety bound, and can be stopped. Slate/earth colours and branding
+On an ordinary launcher start the app shows the bounded directory refresh
+described in [Archive sync](ARCHIVE_SYNC.md), then browses its local snapshot
+while the same foreground session indexes episode metadata. Home displays programme cards without waiting for any episode. Selecting a programme opens its episode list; the published programme image is shared with its episodes. Home does not
+have a routine start button or a global status card. Settings → Stan katalogu → Wyświetl shows global status and recovery without replacing cached rows. Receiving or previewing a link is not the
+ordinary launcher path and never imports it. Slate/earth colours and branding
 come from the existing original theme and icon.
 
 - **Browse:** select an antenna, programme and episode. Episode pages put
@@ -14,9 +14,11 @@ come from the existing original theme and icon.
   broadcast time. Previous/next pages are selectable for long collections.
 - **Search:** use *Szukaj w całym archiwum* from the start screen before
   selecting an antenna. Results are indexed locally across all saved
-  stations and pages; programme/episode labels are distinct. The first
-  50 matching entries are shown and can be refined. SQLite handles Polish
-  case/diacritics, the Wiernik abbreviation and ISO date/month queries.
+  stations; only programme title and presenter matches appear, with the
+  kind and source filters applied in SQL before the first 50 results.
+  SQLite handles Polish case/diacritics and the Wiernik abbreviation.
+  Open the selected programme to browse episodes; the underlying repository
+  still supports all-entry/date queries for non-UI callers.
 - **Add a public link:** use *Dodaj audycję z linku* from home or search,
   including when no stored result is found. Paste the exact public programme
   or episode link, see its validated source/type and confirm *Dodaj do
@@ -25,7 +27,7 @@ come from the existing original theme and icon.
   does not load a title or audio. After an import commits, navigation uses the
   returned stable catalogue identity, never a guessed slug or CDN ID. Newly
   saved episodes appear while the confirmed programme continues importing.
-  If interrupted, use *Wczytaj kolejne odcinki z linku*; it resumes the saved
+  If interrupted, use *Kontynuuj pobieranie odcinków*; it resumes the saved
   checkpoint. Even a programme link with a last-page parameter imports from
   the first page, and separately published parts remain separate episodes.
   A programme shows its stored episode count and a terminal import banner
@@ -34,8 +36,12 @@ come from the existing original theme and icon.
   programme link that successfully committed a page is stored separately
   from the catalogue's mutable programme URL; a failed alias cannot replace
   its checkpoint or completion. See [public source boundaries](ARCHIVE_PUBLIC.md).
-- **Partial/offline:** the app displays index coverage, last successful
-  observation, gaps, saved counts and typed errors. An empty local result
+- **Partial/offline:** the dedicated catalogue-status screen in Settings displays
+  index coverage, last successful observation, gaps, saved counts, live progress,
+  typed errors and retry/continue/stop actions. A programme detail shows progress
+  and Stop only for its own outstanding fetch. A priority fetch can be stopped
+  without interrupting an unrelated catalogue pass; its last failure remains
+  visible after its own progress disappears. The normal browsing screens stay clean. An empty local result
   does not prove an episode is absent online. Refresh/import retries are
   explicit and preserve saved data and source backoff. Leaving the app
   cancels network work, leaving committed checkpoints intact.

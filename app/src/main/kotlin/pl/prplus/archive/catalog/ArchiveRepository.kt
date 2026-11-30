@@ -38,6 +38,12 @@ class ArchiveRepository(
             PolishSearch.prefixMatch(query)?.let { database.search(it, limit) }.orEmpty()
         }
 
+    suspend fun searchProgrammes(namespace: ArchiveNamespace, query: String, limit: Int = 50): List<ArchiveEntry> =
+        withContext(io) {
+            require(limit in 1..100)
+            PolishSearch.prefixMatch(query)?.let { database.searchProgrammes(it, namespace, limit) }.orEmpty()
+        }
+
     internal suspend fun observationStatus(namespace: ArchiveNamespace, scope: String): IndexStatus =
         withContext(io) { database.status(namespace, scope) }
 

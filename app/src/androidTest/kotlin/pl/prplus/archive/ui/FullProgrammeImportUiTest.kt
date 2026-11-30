@@ -188,15 +188,17 @@ class FullProgrammeImportUiTest {
             assertTrue(items.groupBy { it.broadcastTime?.local?.toLocalDate() }.values.all { it.size == 2 })
 
             ui.onNodeWithTag("archive-back").performClick()
+            ui.onNodeWithTag("archive-settings").performClick()
+            click("Wyświetl")
             show("Anteny: 1 · Audycje: 1 · Odcinki: 312")
+            repeat(2) { ui.onNodeWithTag("archive-back").performClick() }
             ui.onNodeWithTag("archive-search").performClick()
             input("archive-query", DATE.minusDays(155).toString())
-            ui.waitUntil(10_000) { !model.state.value.loading && model.state.value.rows.size == 2 }
-            for (id in listOf(100311, 100312)) {
-                val tag = "row:trojka:9101:$id"
-                ui.onNodeWithTag("archive-screen").performScrollToNode(hasTestTag(tag))
-                ui.onNodeWithTag(tag).assertIsDisplayed()
-            }
+            ui.waitUntil(10_000) { !model.state.value.loading && model.state.value.rows.isEmpty() }
+            // The underlying archive still supports date lookups for callers
+            // other than programme-only global UI search.
+            assertEquals(setOf("trojka:9101:100311", "trojka:9101:100312"),
+                runBlocking { repository.search(DATE.minusDays(155).toString()) }.map { it.id.sourceKey }.toSet())
 
             click("Dodaj audycję z linku")
             input("archive-link", "https://www.polskieradio.pl$FAILED_ALIAS")
@@ -234,8 +236,11 @@ class FullProgrammeImportUiTest {
             restoredModel = restored
             ui.runOnIdle { rendered = restored }
             ui.waitUntil(8_000) { !restored.state.value.loading }
+            ui.onNodeWithTag("archive-settings").performClick()
+            click("Wyświetl")
             show("Katalog częściowy. Nie wszystkie audycje są ujęte w zapisanym katalogu.")
             show("Anteny: 1 · Audycje: 1 · Odcinki: 312")
+            repeat(2) { ui.onNodeWithTag("archive-back").performClick() }
             clickRow("trojka")
             ui.waitUntil(8_000) { !restored.state.value.loading }
             clickRow("trojka:9101")

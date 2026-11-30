@@ -8,22 +8,44 @@ indexed broadcasts, declared recordings and actual playback. Baseline main was
 in the owner's original report are unknown. Do not assume the PRP-8 tester build was the one
 installed. No verified external decoder trace was available for that report.
 
-1. On a clean install browse/search locally. Opening an item, restarting the process or previewing a
-   link makes **no catalogue request**. Start catalogue discovery explicitly. It reads one public
-   metadata page at a time, advances the next batch automatically, and pauses on leaving the foreground.
-   The existing transport serializes source requests and spaces production reads by at least 1.25 s.
-   **Zatrzymaj** pauses without discarding committed work; restarting the app requires a new gesture.
-2. Current station directories go first, then page one of each admitted programme, then deeper
-   pages across programmes. A selected programme's fetch action uses only its validated published
-   route. It works from programme detail regardless of the originating tab or search; no pasted URL.
-   During global discovery selection receives a burst, then ordinary work gets another turn. Stored
-   programme rows from v4 also work. A dedicated selected-programme import does not silently start
-   a global crawl. Calendar time for an entire catalogue can be substantial; no background crawler
-   is installed.
+1. An ordinary fresh launcher start begins the owner-authorized foreground
+   catalogue session (PRP-13). A Compose splash displays live committed
+   antenna/programme counts for this directory attempt separately from
+   retained rows. It uses the existing serialized, spaced transport and
+   only supported station directories, never episode details/listings or
+   audio. A 20-second startup budget, **Przejdź do zapisanego katalogu** or
+   Android Back moves directly to the browsable cache/fallback. Failed or
+   deferred directories remain visible as partial and offer retry. App
+   startup does not clear cached rows. Explicit recovery retries failed
+   directories and any known episode gaps, even if another directory remains
+   unavailable. A structural tail failure revalidates only its own programme's
+   first page to detect shrinking totals or changed entry membership, leaving
+   unrelated successes untouched. A cold Sharesheet link opens a local
+   preview instead; a link delivered during startup is preserved, and the
+   episode phase waits until the preview is dismissed/confirmed. Merely
+   opening a preview never starts an import or playback.
+2. When the normal app shell has been composed with its local snapshot,
+   the same foreground session automatically resumes episode metadata.
+   First comes page one of each admitted programme, then deeper pages.
+   A selected programme can take priority through its existing explicit
+   action. The existing Home, tabs, search and playback controls remain
+   usable. Episode checkpoints are not reset by automatic directory refresh.
+   Previously verified historical programme titles (including Trójka 9101 and 11445)
+   are admitted in the directory phase even when the station directory omits them.
+   Unknown historical titles remain pending and their first pages are prioritized
+   after handoff. Home shows programme cards immediately; it never depends on
+   generic episode rows. The same programme image is used by all its episodes. The user can pause or continue;
+   no periodic worker or indexing service is installed. Ordinary app
+   backgrounding cancels in-flight catalogue work. Rotation retains the
+   attempt but pauses transport during handover and resumes from committed
+   tickets. Process recreation preserves routes and the launch marker; it
+   does not start a second attempt for the same saved task.
 3. Local list paging just displays saved rows. Source paging registers fresh stable article IDs and
-   search terms atomically with SQLite page receipts. SQLite schema v6 adds a station/category ledger
-   and per-page outcomes. Categories, not mutable station array indexes or file UUIDs, are lanes.
-   Partial verified v4 direct checkpoints resume at the next page and then verify earlier page membership before showing completion. Ambiguous old global positions
+   search terms atomically with SQLite page receipts. SQLite schema v6 added a station/category ledger
+   and per-page outcomes. Schema v7 preserves them and adds the last directory receipt membership for precise launch-attempt counts. Schema v8 reopens completed first-page tickets without artwork once for a non-blocking metadata backfill, preserving deeper receipts and stored entries. Categories, not mutable station array indexes or file UUIDs, are lanes.
+   Partial verified v4 direct checkpoints resume at the next page. When the first-page membership is finally bound, already
+   observed sibling pages are rechecked once in that programme before showing
+   completion; a next-page cursor alone cannot prove one consistent observation. Ambiguous old global positions
    are re-observed rather than guessed. Existing search, personal library, favourites, history and
    listening positions are not rebuilt or removed. An observed page-total shrink retires invalid
    page *tickets*, not archived rows, so retained unique counts can exceed today's published total.
@@ -86,7 +108,7 @@ time, seek/no-seek, redirects and error cases. No live radio traffic belongs in 
 
 **Opt-in live/physical acceptance is separate, not asserted by this change.** On the exact verified
 debug APK start with a new test profile (also test an existing v4 profile without clearing data).
-Start sync, then choose programmes via search/catalogue (Trójka 9101, 11445 and 8685; Dwójka 755;
+Let the launcher directory phase finish, then choose programmes via search/catalogue (Trójka 9101, 11445 and 8685; Dwójka 755;
 additional antennas from the source table). Fetch in place, select available newer/older articles
 and explicitly Play. Record APK SHA, exact tested commit/tree, UTC/device/OS, stable programme and
 article IDs, page counts, resolver state, time advancing e.g. 0→5 s, and sanitized HTTP/MIME/Media3

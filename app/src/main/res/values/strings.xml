@@ -5,8 +5,8 @@
     <string name="unofficial_notice">Niezależny projekt. Nie jest oficjalną aplikacją Polskiego Radia.</string>
     <string name="archive_back">Wstecz</string>
     <string name="archive_search">Szukaj w całym archiwum</string>
-    <string name="archive_search_input">Tytuł, prowadzący lub data emisji</string>
-    <string name="archive_search_hint">Szukasz audycji z innej anteny? Wyniki obejmują cały zapisany katalog.</string>
+    <string name="archive_search_input">Nazwa audycji lub prowadzący</string>
+    <string name="archive_search_hint">Szukaj audycji według nazwy lub prowadzącego we wszystkich antenach.</string>
     <string name="archive_search_limit">Limit wyników na ekranie: %1$d. Doprecyzuj wyszukiwanie, aby zawęzić listę.</string>
     <string name="archive_empty_search">Brak wyników w zapisanym katalogu.</string>
     <string name="archive_partial_search">Brak wyniku nie oznacza, że audycja nie istnieje. Jeśli masz publiczny link, dodaj ją do katalogu.</string>
@@ -24,6 +24,7 @@
     <string name="archive_empty_episodes">Nie zapisano jeszcze odcinków tej audycji.</string>
     <string name="archive_not_found">Nie ma już tego wpisu w zapisanym katalogu.</string>
     <string name="archive_index_title">Stan katalogu</string>
+    <string name="archive_index_view">Wyświetl</string>
     <string name="archive_index_loading">Sprawdzanie stanu zapisanego katalogu…</string>
     <string name="archive_index_unknown">Nie udało się ustalić stanu zapisanego katalogu.</string>
     <string name="archive_index_unindexed">Katalog nie został jeszcze zindeksowany.</string>
@@ -34,6 +35,13 @@
     <string name="archive_no_freshness">Nie sprawdzono jeszcze publicznego źródła.</string>
     <string name="archive_skipped">Pominięte niedostępne strony w tym przebiegu: %1$d.</string>
     <string name="archive_loading">Wczytywanie zapisanego katalogu…</string>
+    <string name="archive_startup_heading">Indeksowanie publicznego katalogu</string>
+    <string name="archive_startup_stations">Zaindeksowane anteny: %1$d</string>
+    <string name="archive_startup_programmes">Zaindeksowane audycje: %1$d</string>
+    <string name="archive_startup_retained">Zachowane wcześniej: %1$d anten, %2$d audycji i %3$d odcinków.</string>
+    <string name="archive_startup_supplemental">Audycje archiwalne do potwierdzenia podczas indeksowania odcinków: %1$d.</string>
+    <string name="archive_startup_skip">Przejdź do zapisanego katalogu</string>
+    <string name="archive_startup_partial">Nie wszystkie anteny udało się odświeżyć przy uruchomieniu. Możesz przeglądać zapisany katalog i spróbować ponownie.</string>
     <string name="archive_discover">Indeksuj publiczny katalog</string>
     <string name="archive_continue">Kontynuuj indeksowanie</string>
     <string name="archive_fetch_programme">Wczytaj odcinki tej audycji</string>
@@ -148,7 +156,7 @@
     <string name="archive_all_stations">Wszystkie anteny</string>
     <string name="archive_catalogue_intro">Przeglądaj audycje według anteny</string>
     <string name="archive_catalogue_samples">Wybór z zapisanego katalogu</string>
-    <string name="archive_search_placeholder">Tytuł, prowadzący, data…</string>
+    <string name="archive_search_placeholder">Audycja, prowadzący…</string>
     <string name="archive_search_intro">Czego szukasz?</string>
     <string name="player_disconnected">Odtwarzacz rozłączony</string>
     <string name="archive_open_episode">Otwórz odcinek</string>

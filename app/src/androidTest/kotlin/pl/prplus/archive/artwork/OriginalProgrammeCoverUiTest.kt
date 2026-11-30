@@ -35,6 +35,7 @@ import pl.prplus.archive.MainActivity
 import pl.prplus.archive.UiDisplayGeometry
 import pl.prplus.archive.catalog.ArchiveId
 import pl.prplus.archive.catalog.ArchiveMedia
+import pl.prplus.archive.catalog.ArchiveProvenance
 import pl.prplus.archive.catalog.ArchiveReply
 import pl.prplus.archive.catalog.ArchiveRepository
 import pl.prplus.archive.catalog.ArchiveRequest
@@ -43,6 +44,7 @@ import pl.prplus.archive.catalog.BroadcastTime
 import pl.prplus.archive.catalog.Episode
 import pl.prplus.archive.catalog.Programme
 import pl.prplus.archive.catalog.PublicRadioArchive
+import pl.prplus.archive.catalog.PublicStationLogos
 import pl.prplus.archive.catalog.RefreshMode
 import pl.prplus.archive.catalog.Station
 import pl.prplus.archive.library.ListeningProgress
@@ -59,6 +61,8 @@ import pl.prplus.archive.playback.withPlaybackFixtureController
 import pl.prplus.archive.saveUiScreenshot
 import pl.prplus.archive.saveUiScreenshotIf
 import pl.prplus.archive.ui.programmeCoverTag
+import pl.prplus.archive.ui.ProgrammeArtworkCache
+import java.util.concurrent.atomic.AtomicInteger
 import pl.prplus.archive.ui.theme.Appearance
 import pl.prplus.archive.ui.theme.AppearanceSettings
 import java.time.LocalDateTime
@@ -81,6 +85,81 @@ class OriginalProgrammeCoverUiTest {
     private val dubEpisode = episode(dread, 201, "Puls w eterze", 4)
     private val otherEpisode = episode(other, 301, "Rozmowa pod chmurami", 3)
 
+    @Test fun publishedProgrammeImageIsSharedByCardsEpisodesAndPlayer() {
+        val database = "published-cover-${UUID.randomUUID()}.db"
+        val reference = "pr-art:/00000000-0000-4000-8000-000000000002.file:700"
+        val programme = wiernik.copy(provenance = ArchiveProvenance(
+            "/trojka/audycje/rocka-klasyka-wedlug-wiernika,9101", reference))
+        val fixture = object : ArchiveSource {
+            override val namespace = PublicRadioArchive.NAMESPACE
+            override suspend fun fetch(request: ArchiveRequest) =
+                ArchiveReply.Page("published-cover-fixture", listOf(station, programme, first, nextWiernik), null)
+        }
+        runBlocking {
+            ArchiveRepository(context, database).use { assertNull(it.synchronize(fixture, RefreshMode.OBSERVATIONAL).failure) }
+        }
+        val count = AtomicInteger()
+        val stationCount = AtomicInteger()
+        val stationUrl = PublicStationLogos.url(requireNotNull(PublicStationLogos.reference(station.id)))
+        val cache = ProgrammeArtworkCache { url ->
+            val stationImage = url == stationUrl
+            if (stationImage) stationCount.incrementAndGet() else {
+                assertEquals("https://static.prsa.pl/00000000-0000-4000-8000-000000000002.file?format=700", url)
+                count.incrementAndGet()
+            }
+            Bitmap.createBitmap(96, 48, Bitmap.Config.ARGB_8888).apply {
+                eraseColor(if (stationImage) Color.YELLOW else Color.CYAN)
+            }
+        }
+        val owner = PlaybackFixtureOwner(context)
+        LoopbackMp3().use { audio ->
+            owner.install(LocalPlaybackFixture.Configuration(audio.source, database, artworkCache = cache))
+            try {
+                ActivityScenario.launch(MainActivity::class.java).use {
+                    fun assertPublished(parent: String) {
+                        val matcher = hasTestTag("published-programme-art") and hasAnyAncestor(hasTestTag(parent))
+                        ui.waitUntil(8_000) { ui.onAllNodes(matcher, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+                        ui.onNode(matcher, useUnmergedTree = true).assertIsDisplayed()
+                    }
+                    scrollTo("archive-station-chips")
+                    fun assertStation(parent: String) {
+                        val matcher = hasTestTag("published-station-art:${station.id.sourceKey}") and hasAnyAncestor(hasTestTag(parent))
+                        ui.waitUntil(8_000) { ui.onAllNodes(matcher, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+                        ui.onNode(matcher, useUnmergedTree = true).assertIsDisplayed()
+                    }
+                    assertStation("station-chip:${station.id.sourceKey}")
+                    saveUiScreenshot("station-logo-home")
+                    scrollTo("row:${station.id.sourceKey}")
+                    assertStation("row:${station.id.sourceKey}")
+                    click("row:${station.id.sourceKey}")
+                    assertStation("archive-station-art")
+                    back()
+                    scrollTo("shelf:programmes")
+                    assertPublished("tile:${programme.id.sourceKey}")
+                    click("tile:${programme.id.sourceKey}")
+                    assertPublished("archive-programme-art")
+                    scrollTo("row:${nextWiernik.id.sourceKey}")
+                    assertPublished("row:${nextWiernik.id.sourceKey}")
+                    scrollTo("row:${first.id.sourceKey}")
+                    assertPublished("row:${first.id.sourceKey}")
+                    click("row:${first.id.sourceKey}")
+                    assertPublished("archive-episode-art")
+                    assertTrue(audio.requests.isEmpty())
+                    scrollTo("playback-entry")
+                    withPlaybackFixtureController(context) { player ->
+                        click("playback-entry")
+                        eventually { onMain { player.currentMediaItem?.mediaId == first.id.sourceKey && player.isPlaying } }
+                        assertPublished("archive-full-art")
+                        back()
+                        assertPublished("archive-mini-art")
+                        assertEquals("All surfaces use one cached publisher image", 1, count.get())
+                        assertEquals("Station surfaces use a different shared image", 1, stationCount.get())
+                    }
+                }
+            } finally { owner.closeAndDelete(database) }
+        }
+    }
+
     @Test fun appOwnedCoversShowAcrossIndexPersonalLibraryAndRealMediaSession() {
         val database = "original-covers-${UUID.randomUUID()}.db"
         val preference = AppearanceSettings(context)
@@ -92,9 +171,11 @@ class OriginalProgrammeCoverUiTest {
             owner.install(LocalPlaybackFixture.Configuration(audio.source, database))
             try {
                 ActivityScenario.launch(MainActivity::class.java).use { screen ->
-                    capture(screen, "artwork-home", wax("archive-featured"))
+                    scrollTo("shelf:programmes")
+                    capture(screen, "artwork-home", wax("tile:${wiernik.id.sourceKey}"))
                     chooseAppearance(Appearance.LIGHT)
-                    capture(screen, "artwork-light", wax("archive-featured"), light = true)
+                    scrollTo("shelf:programmes")
+                    capture(screen, "artwork-light", wax("tile:${wiernik.id.sourceKey}"), light = true)
                     chooseAppearance(Appearance.DARK)
 
                     click("archive-tab-catalogue")
@@ -120,11 +201,15 @@ class OriginalProgrammeCoverUiTest {
                     click("archive-tab-history")
                     assertCover(wax("personal:${namespace.value}:${nextWiernik.id.sourceKey}"))
                     click("archive-tab-home")
-                    scrollTo("featured-play")
+                    scrollTo("tile:${wiernik.id.sourceKey}")
+                    click("tile:${wiernik.id.sourceKey}")
+                    scrollTo("row:${first.id.sourceKey}")
+                    click("row:${first.id.sourceKey}")
+                    scrollTo("playback-entry")
                     assertTrue("Browsing covers does not request audio", audio.requests.isEmpty())
 
                     withPlaybackFixtureController(context) { player ->
-                        click("featured-play")
+                        click("playback-entry")
                         eventually { onMain { player.currentMediaItem?.mediaId == first.id.sourceKey && player.isPlaying && player.currentPosition > 400L } }
                         capture(screen, "artwork-full", wax("archive-full-art"))
                         back()

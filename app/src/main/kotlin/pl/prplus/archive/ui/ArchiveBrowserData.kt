@@ -5,6 +5,7 @@ import pl.prplus.archive.catalog.ArchiveEntry
 import pl.prplus.archive.catalog.ArchiveId
 import pl.prplus.archive.catalog.ArchiveNamespace
 import pl.prplus.archive.catalog.ArchiveRepository
+import pl.prplus.archive.catalog.DirectoryObservation
 import pl.prplus.archive.catalog.EntryKey
 import pl.prplus.archive.catalog.EntryKind
 import pl.prplus.archive.catalog.Episode
@@ -21,6 +22,7 @@ internal data class ArchiveRow(
     val programme: String? = null,
     val hasMp3: Boolean = false,
     val canCheckDetail: Boolean = false,
+    val artworkRef: String? = null,
 ) {
     val key get() = entry.key
     val artworkProgramme: ArchiveId? get() = when (val value = entry) {
@@ -50,6 +52,11 @@ internal interface ArchiveBrowserData : Closeable {
     suspend fun search(query: String, limit: Int): List<ArchiveRow>
     fun preview(raw: String): ArchiveLinkPreview?
     suspend fun refresh(restart: Boolean): IndexStatus
+    suspend fun prepareDirectories(gapsOnly: Boolean = false) = Unit
+    suspend fun refreshDirectory(newAttempt: Boolean): DirectoryObservation = error("No startup source")
+    suspend fun refreshEpisodes(): IndexStatus = refresh(restart = false)
+    suspend fun prepareEpisodeGaps() = Unit
+    suspend fun hasEpisodeWork(): Boolean = false
     suspend fun import(preview: ArchiveLinkPreview, restart: Boolean): ArchiveImport
     suspend fun refreshEpisode(episode: Episode): ArchiveImport? = null
     suspend fun importStatus(preview: ArchiveLinkPreview): IndexStatus? = null
@@ -61,7 +68,7 @@ internal class LocalArchiveBrowserData(
     private val repository: ArchiveRepository,
     private val public: PublicRadioArchive,
 ) : ArchiveBrowserData {
-    constructor(context: Context) : this(openAppArchive(context), PublicRadioArchive())
+    constructor(context: Context, public: PublicRadioArchive) : this(openAppArchive(context), public)
     override val namespace = PublicRadioArchive.NAMESPACE
 
     override suspend fun status(): IndexStatus = public.catalogueStatus(repository)
@@ -73,12 +80,18 @@ internal class LocalArchiveBrowserData(
         decorate(listOfNotNull(repository.entry(key))).singleOrNull()
 
     override suspend fun search(query: String, limit: Int): List<ArchiveRow> =
-        decorate(repository.search(query, limit))
+        decorate(repository.searchProgrammes(namespace, query, limit))
 
     override fun preview(raw: String): ArchiveLinkPreview? = public.previewLink(raw)?.asPreview()
 
     override suspend fun refresh(restart: Boolean): IndexStatus =
         public.refresh(repository, maxPages = 1, restart = restart)
+
+    override suspend fun prepareDirectories(gapsOnly: Boolean) = public.prepareDirectories(repository, gapsOnly)
+    override suspend fun refreshDirectory(newAttempt: Boolean): DirectoryObservation = public.refreshDirectory(repository, newAttempt)
+    override suspend fun refreshEpisodes(): IndexStatus = public.refreshEpisodes(repository)
+    override suspend fun prepareEpisodeGaps() = public.prepareEpisodeGaps(repository)
+    override suspend fun hasEpisodeWork(): Boolean = public.hasEpisodeWork(repository)
 
     override suspend fun import(preview: ArchiveLinkPreview, restart: Boolean): ArchiveImport {
         val link = requireNotNull(public.previewLink(preview.url))
@@ -125,7 +138,9 @@ internal class LocalArchiveBrowserData(
             val detailPath = it.provenance?.catalogueRef?.takeIf { ref -> it is Episode && ref.startsWith('/') }
             val link = detailPath?.let { path -> public.previewLink("https://www.polskieradio.pl$path") }
             val confirmedDetail = it is Episode && link?.episodePath != null && link.programme.programmeId(link.station) == it.programme
-            ArchiveRow(it, station, programme?.title, it is Episode && PublicRadioArchive.resolveMp3(it) != null, confirmedDetail)
+            val parentProgramme = programme ?: it as? Programme
+            val artwork = parentProgramme?.takeIf { p -> p.id.namespace == PublicRadioArchive.NAMESPACE }?.provenance?.artworkRef
+            ArchiveRow(it, station, programme?.title, it is Episode && PublicRadioArchive.resolveMp3(it) != null, confirmedDetail, artwork)
         }
     }
 

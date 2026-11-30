@@ -3,19 +3,19 @@
 PRPlus is an independent archive listener, not an official Polish Radio app. The
 brief uses the owner's described information hierarchy (rounded charcoal home,
 artwork shelves, a global search screen and a persistent player strip). The
-graphics, assets, wordmark and copy are PRPlus's own. The owner's reference
+wordmark, icon and fallback graphics are PRPlus's own. The owner's reference
 screenshots are not included here; runtime screenshots are for owner comparison.
-[PRP-11](ARTWORK.md) adds original, offline programme covers shared by the
-browse and playback surfaces; it does not import artwork from the broadcaster.
+[Programme artwork](ARTWORK.md) now uses the broadcaster's published programme image when available, with the original PRP-11 local cover as fallback.
 
 ## Navigation and layout
 
-- **Główna** uses the local station index, an explicit episode Play/Continue
-  action, personal shelves and dated broadcasts. A new installation doesn't
-  invent a featured programme, a timestamp, a duration or a recommendation.
+- **Główna** uses the local station and programme index and personal shelves.
+  Its generic programme rail is populated immediately after the directory splash,
+  even with zero indexed episodes. Selecting a programme opens its episode list.
+  Personal listening/resume entries remain separate from catalogue cards.
 - **Audycje** offers station chips as filters and a bounded, swipeable programme
   sample. The complete paginated station and programme routes remain accessible
-  independently of those samples. Search still queries all saved metadata.
+  independently of those samples. Search queries saved programmes across every station. The full image is fitted to a transparent square; official station logos have their own stable identity. Global catalogue status and retry/stop controls live in Settings → Stan katalogu → Wyświetl, not the browsing screens.
 - **Ulubione** and **Historia** use the PRP-7 Room stores and existing
   add/remove/clear/continue behavior. Each tab keeps its own detail stack and
   scroll state; Back pops its local route, or returns from a tab root to Home.
@@ -52,16 +52,15 @@ Artwork is drawn locally from flat geometric radio waves, gradients and optional
 initials from existing real display titles. A deterministic palette makes
 programmes and their episodes look related. The compact version swaps the glyph
 for nonverbal pattern so it fits. The original PRPlus icon paths are bundled.
-Opaque artwork provenance is never interpreted as a URL; this PR introduces no
-image downloader, broadcaster logo, copied cover, screenshot, clip, or account.
+A typed, validated programme artwork reference may resolve to an approved publisher
+image URL. Visible cards load it asynchronously after the splash; the shared memory
+cache and original fallback keep the same layout without blocking catalogue or playback.
 
 Featured and shelf queries are bounded SQLite index and Room reads. Catalogue
 schema v4 adds ordered partial indexes for global and parent programme/episode
 lists without replacing catalogue rows, FTS data or checkpoints. Room updates
 refresh Home's personal shelves without re-reading catalogue status or sorting
-the archive again. The recent
-shelf includes only entries with recorded broadcast dates; no timestamps or
-popularity are manufactured. Shelf membership cannot exclude an item from
+the archive again. The programme rail does not derive membership from episode dates or playback; no timestamps or popularity are manufactured. Shelf membership cannot exclude an item from
 global indexed search. Missing/stale media, partial catalogue, index freshness,
 local errors, manual refresh/retry and explicit one-link import remain visible.
 Selecting a card, opening a tab, previewing a link and typing a query never

@@ -94,7 +94,7 @@ internal fun ArchiveMiniPlayer(state: ArchivePlayerState, playback: ArchivePlaye
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(9.dp),
                 ) {
-                    ArchiveArtwork(state.programme.ifBlank { state.title }, Modifier.size(43.dp).testTag("archive-mini-art"), state.programmeId)
+                    ArchiveArtwork(state.programme.ifBlank { state.title }, Modifier.size(43.dp).testTag("archive-mini-art"), state.programmeId, state.programmeArtworkRef)
                     Column(Modifier.weight(1f)) {
                         Text(
                             state.title.ifBlank { stringResource(R.string.player_title) },
@@ -172,7 +172,7 @@ internal fun FullArchivePlayer(state: ArchivePlayerState, playback: ArchivePlaye
                 Text(stringResource(if (state.connected) R.string.player_empty else R.string.player_connecting))
                 return@Column
             }
-            ArchiveArtwork(state.programme.ifBlank { state.title }, Modifier.widthIn(max = 184.dp).fillMaxWidth(.66f).testTag("archive-full-art"), state.programmeId)
+            ArchiveArtwork(state.programme.ifBlank { state.title }, Modifier.widthIn(max = 184.dp).fillMaxWidth(.66f).testTag("archive-full-art"), state.programmeId, state.programmeArtworkRef)
             Text(state.title, Modifier.semantics { heading() }, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.headlineSmall)
             if (state.programme.isNotBlank()) Text(state.programme, color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (state.station.isNotBlank() && state.station != state.programme) Text(state.station, color = MaterialTheme.colorScheme.onSurfaceVariant)

@@ -42,6 +42,7 @@ internal data class ArchivePlayerState(
     val selectionFailed: Boolean = false,
     val connectionFailed: Boolean = false,
     val resumeNotice: ResumeNotice? = null,
+    val programmeArtworkRef: String? = null,
 )
 
 /** Foreground activity control only; the Service owns the player and audio lifetime. */
@@ -189,6 +190,7 @@ internal class ArchivePlayerController(context: Context) {
             programmeId = item?.mediaMetadata?.extras?.getString(COVER_PROGRAMME_KEY)
                 ?.let { runCatching { ArchiveId(PublicRadioArchive.NAMESPACE, it) }.getOrNull() },
             station = player.mediaMetadata.albumTitle?.toString().orEmpty(),
+            programmeArtworkRef = item?.mediaMetadata?.extras?.getString(COVER_ARTWORK_KEY),
             positionMs = player.currentPosition.coerceAtLeast(0),
             durationMs = duration,
             canSeek = item != null && duration != null && player.isCurrentMediaItemSeekable &&

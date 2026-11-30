@@ -131,4 +131,5 @@ data class PublicInventory(
     val gaps: Int, val references: Int, val pending: Int, val unsupported: Int,
     val missing: Int, val reportedArticles: Int?, val expectedPages: Int, val observedPages: Int,
     val legacyPages: Int = 0,
+    val supplementalPending: Int = 0,
 )
