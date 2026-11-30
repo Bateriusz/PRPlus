@@ -28,6 +28,7 @@ android {
     }
 
     compileOptions {
+        isCoreLibraryDesugaringEnabled = true
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
@@ -42,6 +43,8 @@ kotlin {
 room { schemaDirectory("$projectDir/schemas") }
 
 dependencies {
+    coreLibraryDesugaring(libs.desugar.nio)
+    implementation(libs.jsoup)
     implementation(libs.room.runtime)
     ksp(libs.room.compiler)
     implementation(platform(libs.compose.bom))

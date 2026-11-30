@@ -19,6 +19,9 @@ internal object PublicStationLogos {
 
     fun isAssetUrl(url: String): Boolean = url in urls.values
 
+    fun brandingKey(reference: String): String? =
+        reference.takeIf { url(it) != null }?.removePrefix(PREFIX)?.takeIf(PublicStationBranding::supports)
+
     fun reference(id: ArchiveId): String? =
         if (id.namespace == PublicRadioArchive.NAMESPACE && id.sourceKey in urls) PREFIX + id.sourceKey else null
 
