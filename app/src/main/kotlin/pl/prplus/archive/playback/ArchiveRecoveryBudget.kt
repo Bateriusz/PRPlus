@@ -1,5 +1,8 @@
 package pl.prplus.archive.playback
 
+import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
+
 /**
  * One finite retry window per active load. Neither a successful open nor a tiny
  * read resets it: another failure is independent only after sustained progress.
@@ -51,4 +54,14 @@ internal class ArchiveRecoveryBudget(
         firstFailureMs = firstFailureMs?.plus(durationMs)
         lastFailureMs = lastFailureMs?.plus(durationMs)
     }
+}
+
+/** A server delay exceeding the local budget is not shortened into a request storm. */
+internal fun retryAfterDelayMs(value: String?, nowMs: Long = System.currentTimeMillis()): Long? {
+    val text = value?.trim()?.takeIf { it.length in 1..128 } ?: return null
+    if (text.all { it in '0'..'9' }) return (text.toLongOrNull() ?: Long.MAX_VALUE).coerceAtMost(61L) * 1_000L
+    return runCatching {
+        (ZonedDateTime.parse(text, DateTimeFormatter.RFC_1123_DATE_TIME).toInstant().toEpochMilli() - nowMs)
+            .coerceIn(0L, 61_000L)
+    }.getOrNull()
 }

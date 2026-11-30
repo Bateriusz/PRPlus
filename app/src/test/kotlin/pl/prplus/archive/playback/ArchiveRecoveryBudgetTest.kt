@@ -28,6 +28,14 @@ class ArchiveRecoveryBudgetTest {
         assertEquals(500L, budget.nextDelayMs(6_000, null, 0))
     }
 
+    @Test fun retryAfterParsingIsBoundedAndAcceptsHttpDates() {
+        assertEquals(2_000L, retryAfterDelayMs("2", 0L))
+        assertEquals(61_000L, retryAfterDelayMs("9999999999999999999999", 0L))
+        assertEquals(5_000L, retryAfterDelayMs("Thu, 01 Jan 1970 00:00:05 GMT", 0L))
+        assertEquals(0L, retryAfterDelayMs("Thu, 01 Jan 1970 00:00:05 GMT", 6_000L))
+        assertNull(retryAfterDelayMs("invalid", 0L))
+    }
+
     @Test fun retryAfterAndElapsedBudget() {
         val budget = ArchiveRecoveryBudget()
         assertEquals(5_000L, budget.nextDelayMs(0, 5_000L, 0))

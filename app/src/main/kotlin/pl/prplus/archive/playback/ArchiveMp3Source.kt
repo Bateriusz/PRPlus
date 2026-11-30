@@ -24,9 +24,9 @@ import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import okhttp3.Response
 import java.io.IOException
-import java.time.ZonedDateTime
-import java.time.format.DateTimeFormatter
 import java.util.concurrent.atomic.AtomicReference
+
+private const val RETRY_DELAY_HEADER = "X-PRPlus-Retry-Delay-Ms"
 
 internal enum class PlaybackIssue { CONNECTION, TIMEOUT, UNAVAILABLE, UNSUPPORTED, BLOCKED, NO_SEEK, OTHER }
 
@@ -109,9 +109,16 @@ internal class ArchiveMp3Source(private val client: OkHttpClient = productionHtt
             // Stop OkHttp's special implicit `503 Retry-After: 0` replay.
             .addNetworkInterceptor { chain ->
                 val response = chain.proceed(chain.request())
-                if (response.code == 503 && response.header("Retry-After")?.trim()?.toLongOrNull() == 0L)
-                    response.newBuilder().removeHeader("Retry-After").build()
-                else response
+                val safe = response.newBuilder().removeHeader(RETRY_DELAY_HEADER)
+                if (response.code == 503) {
+                    // Preserve only our parsed hint for the application policy,
+                    // while removing the header that could cause an OkHttp replay.
+                    retryAfterDelayMs(response.headers.values("Retry-After").singleOrNull())?.let {
+                        safe.header(RETRY_DELAY_HEADER, it.toString())
+                    }
+                    safe.removeHeader("Retry-After")
+                }
+                safe.build()
             }
 
         private val productionHttp by lazy { httpBuilder().build() }
@@ -225,7 +232,11 @@ internal class ArchiveMediaRequests(
             "text/html", "application/json" -> declared
             else -> "other"
         }
-        val retryAfter = if (response.code in transientStatuses) retryAfterDelayMs(response.header("Retry-After")) else null
+        val retryAfter = when {
+            response.code == 503 -> response.header(RETRY_DELAY_HEADER)?.toLongOrNull()
+            response.code in transientStatuses -> retryAfterDelayMs(response.headers.values("Retry-After").singleOrNull())
+            else -> null
+        }
         throw Mp3Fault(issue, response.code, bucket, retryAfter)
     }
 

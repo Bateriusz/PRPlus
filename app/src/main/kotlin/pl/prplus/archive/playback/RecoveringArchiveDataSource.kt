@@ -11,8 +11,6 @@ import java.io.IOException
 import java.io.InterruptedIOException
 import java.net.SocketTimeoutException
 import java.security.cert.CertificateException
-import java.time.ZonedDateTime
-import java.time.format.DateTimeFormatter
 import javax.net.ssl.SSLHandshakeException
 import javax.net.ssl.SSLPeerUnverifiedException
 import kotlin.random.Random
@@ -31,16 +29,6 @@ internal fun archiveNetworkFault(error: IOException): Mp3Fault {
         cause = current.cause
     }
     return Mp3Fault(PlaybackIssue.CONNECTION)
-}
-
-/** A server delay exceeding the local budget is not shortened into a request storm. */
-internal fun retryAfterDelayMs(value: String?, nowMs: Long = System.currentTimeMillis()): Long? {
-    val text = value?.trim()?.takeIf { it.length in 1..128 } ?: return null
-    if (text.all { it in '0'..'9' }) return (text.toLongOrNull() ?: Long.MAX_VALUE).coerceAtMost(61L) * 1_000L
-    return runCatching {
-        (ZonedDateTime.parse(text, DateTimeFormatter.RFC_1123_DATE_TIME).toInstant().toEpochMilli() - nowMs)
-            .coerceIn(0L, 61_000L)
-    }.getOrNull()
 }
 
 /**
