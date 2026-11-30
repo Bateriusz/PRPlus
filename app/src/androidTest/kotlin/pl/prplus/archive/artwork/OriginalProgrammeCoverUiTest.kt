@@ -6,6 +6,8 @@ import android.os.Bundle
 import android.os.SystemClock
 import androidx.annotation.OptIn
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasAnyAncestor
@@ -116,10 +118,19 @@ class OriginalProgrammeCoverUiTest {
             owner.install(LocalPlaybackFixture.Configuration(audio.source, database, artworkCache = cache))
             try {
                 ActivityScenario.launch(MainActivity::class.java).use {
-                    fun assertPublished(parent: String) {
+                    fun assertPublished(parent: String): SemanticsNode {
                         val matcher = hasTestTag("published-programme-art") and hasAnyAncestor(hasTestTag(parent))
                         ui.waitUntil(8_000) { ui.onAllNodes(matcher, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
-                        ui.onNode(matcher, useUnmergedTree = true).assertIsDisplayed()
+                        return ui.onNode(matcher, useUnmergedTree = true).assertIsDisplayed().fetchSemanticsNode()
+                    }
+                    fun assertSameSize(reference: IntSize, cover: SemanticsNode) {
+                        assertTrue("Artwork reference=$reference actual=${cover.size}",
+                            abs(reference.width - cover.size.width) <= 2 && abs(reference.height - cover.size.height) <= 2)
+                    }
+                    fun assertCentred(parent: String, cover: SemanticsNode) {
+                        val area = ui.onNodeWithTag(parent, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+                        assertTrue("Artwork ${cover.boundsInRoot} is not centred in $area",
+                            abs(area.center.x - cover.boundsInRoot.center.x) <= 2f)
                     }
                     scrollTo("archive-station-chips")
                     fun assertStation(parent: String) {
@@ -135,23 +146,32 @@ class OriginalProgrammeCoverUiTest {
                     assertStation("archive-station-art")
                     back()
                     scrollTo("shelf:programmes")
-                    assertPublished("tile:${programme.id.sourceKey}")
+                    val referenceSize = assertPublished("tile:${programme.id.sourceKey}").size
+                    assertTrue(referenceSize.width > 0 && abs(referenceSize.width - referenceSize.height) <= 2)
                     click("tile:${programme.id.sourceKey}")
-                    assertPublished("archive-programme-art")
+                    assertSameSize(referenceSize, assertPublished("archive-programme-art"))
                     scrollTo("row:${nextWiernik.id.sourceKey}")
-                    assertPublished("row:${nextWiernik.id.sourceKey}")
+                    assertSameSize(referenceSize, assertPublished("row:${nextWiernik.id.sourceKey}"))
                     scrollTo("row:${first.id.sourceKey}")
-                    assertPublished("row:${first.id.sourceKey}")
+                    assertSameSize(referenceSize, assertPublished("row:${first.id.sourceKey}"))
+                    saveUiScreenshot("prp14-episode-list")
                     click("row:${first.id.sourceKey}")
-                    assertPublished("archive-episode-art")
+                    val detail = assertPublished("archive-episode-art")
+                    assertSameSize(referenceSize, detail)
+                    assertCentred("archive-episode-cover-area", detail)
+                    saveUiScreenshot("prp14-episode-detail")
                     assertTrue(audio.requests.isEmpty())
                     scrollTo("playback-entry")
                     withPlaybackFixtureController(context) { player ->
                         click("playback-entry")
                         eventually { onMain { player.currentMediaItem?.mediaId == first.id.sourceKey && player.isPlaying } }
-                        assertPublished("archive-full-art")
+                        val full = assertPublished("archive-full-art")
+                        assertSameSize(referenceSize, full)
+                        assertCentred("archive-full-player", full)
+                        saveUiScreenshot("prp14-full-player")
                         back()
-                        assertPublished("archive-mini-art")
+                        val mini = assertPublished("archive-mini-art")
+                        assertTrue("Mini player stays compact", mini.size.width < referenceSize.width)
                         assertEquals("All surfaces use one cached publisher image", 1, count.get())
                         assertEquals("Station surfaces use a different shared image", 1, stationCount.get())
                     }

@@ -74,17 +74,15 @@ class MediaDecodeTest {
     }
 
     @Test
-    fun goneDisconnectedAndOutsideRedirectHaveTypedErrorsAndExplicitRetry() {
+    fun permanentErrorsHaveNoAutomaticRetryAndAllowExplicitRetry() {
         for ((mode, issue) in listOf(
             LoopbackMp3.Mode.GONE to PlaybackIssue.UNAVAILABLE,
-            LoopbackMp3.Mode.DISCONNECT to PlaybackIssue.CONNECTION,
             LoopbackMp3.Mode.ESCAPE to PlaybackIssue.BLOCKED,
         )) {
             withPlayer(mode) { server, player, decoded ->
                 eventually { onMain { player.playerError?.playbackIssue() == issue } }
                 assertEquals(listOf(LoopbackMp3.PATH to 0L), server.requests.toList())
-                // The first default Media3 retry would be immediate. Keep the player
-                // failed for a further scheduler interval before the explicit retry.
+                // Permanent errors must remain terminal until the user acts.
                 Thread.sleep(350)
                 assertEquals("A failed item must not load again by itself", listOf(LoopbackMp3.PATH to 0L), server.requests.toList())
                 server.mode = LoopbackMp3.Mode.REDIRECT
@@ -97,6 +95,81 @@ class MediaDecodeTest {
             }
         }
     }
+
+    @Test
+    fun twoBrokenResponseBodiesResumeAtIncreasingValidatedOffsetsWithoutReset() =
+        withPlayer(LoopbackMp3.Mode.INTERRUPT_TWICE) { server, player, decoded ->
+            eventually { decoded.get() && onMain { player.isPlaying && player.currentPosition > 300 } }
+            var previous = 0L
+            eventually(25_000) {
+                val position = onMain {
+                    assertEquals("fixture", player.currentMediaItem?.mediaId)
+                    assertEquals(null, player.playerError)
+                    player.currentPosition
+                }
+                assertTrue("Unexpected rewind: $previous -> $position", position + 100 >= previous)
+                previous = maxOf(previous, position)
+                server.requests.size >= 3 && position >= 10_000
+            }
+            val offsets = server.requests.map { it.second }
+            assertEquals(3, offsets.size)
+            assertEquals(0L, offsets[0])
+            assertTrue(offsets[1] > 0L && offsets[2] > offsets[1])
+            assertEquals(listOf("", LoopbackMp3.FIXTURE_ETAG, LoopbackMp3.FIXTURE_ETAG), server.ifRangeHeaders.toList())
+            assertTrue(server.requests.all { it.first == LoopbackMp3.PATH })
+        }
+
+    @Test
+    fun transient503HonoursRetryAfterAndRecovers() = withPlayer(LoopbackMp3.Mode.RETRY_AFTER_ONCE) { server, player, decoded ->
+        eventually(15_000) { decoded.get() && onMain { player.isPlaying && player.currentPosition > 300 } }
+        assertEquals(listOf(0L, 0L), server.requests.map { it.second })
+        assertTrue("Retry-After was shortened", server.requestTimes[1] - server.requestTimes[0] >= 950L)
+    }
+
+    @Test
+    fun sustainedConnectionFailureExhaustsBoundedBudgetThenManualRetryWorks() =
+        withPlayer(LoopbackMp3.Mode.DISCONNECT) { server, player, decoded ->
+            eventually(25_000) { onMain { player.playerError?.playbackIssue() == PlaybackIssue.CONNECTION } }
+            assertEquals(List(5) { 0L }, server.requests.map { it.second })
+            Thread.sleep(500)
+            assertEquals(5, server.requests.size)
+            server.mode = LoopbackMp3.Mode.RANGE
+            onMain { player.prepare(); player.play() }
+            eventually { decoded.get() && onMain { player.isPlaying && player.currentPosition > 300 } }
+            assertEquals(6, server.requests.size)
+        }
+
+    @Test
+    fun nonRangeMidstreamFailureDoesNotReplayThePrefixAutomatically() =
+        withPlayer(LoopbackMp3.Mode.NON_RANGE_INTERRUPT) { server, player, _ ->
+            eventually(15_000) { onMain { player.playerError?.playbackIssue() == PlaybackIssue.NO_SEEK } }
+            assertEquals(listOf(0L), server.requests.map { it.second })
+            Thread.sleep(600)
+            assertEquals(1, server.requests.size)
+            server.mode = LoopbackMp3.Mode.NO_RANGE
+            onMain {
+                player.setMediaSource(server.source.create(checkNotNull(player.currentMediaItem), allowSeek = false))
+                player.prepare()
+                player.play()
+            }
+            eventually { onMain { player.isPlaying && player.currentPosition > 300 } }
+            assertEquals(listOf(0L, 0L), server.requests.map { it.second })
+        }
+
+    @Test
+    fun pauseSuspendsNewReconnectsAndStopCancelsThePendingLoad() =
+        withPlayer(LoopbackMp3.Mode.DISCONNECT) { server, player, _ ->
+            eventually { server.requests.isNotEmpty() }
+            onMain { player.pause() }
+            val requestsAtPause = server.requests.size
+            Thread.sleep(1_200)
+            assertEquals(requestsAtPause, server.requests.size)
+            assertFalse(onMain { player.isPlaying || player.playWhenReady })
+            onMain { player.stop() }
+            Thread.sleep(1_200)
+            assertEquals(requestsAtPause, server.requests.size)
+            assertEquals(Player.STATE_IDLE, onMain { player.playbackState })
+        }
 
     @Test
     fun seekCannotSwitchResolvedArchiveObjectLengthOrStrongValidator() {
@@ -157,16 +230,23 @@ class MediaDecodeTest {
     ) = LoopbackMp3().use { server ->
         server.mode = mode
         val decoded = AtomicBoolean()
+        val retryAllowed = AtomicBoolean()
         val player = onMain {
             val context = InstrumentationRegistry.getInstrumentation().targetContext
             ExoPlayer.Builder(context).build().apply {
+                addListener(object : Player.Listener {
+                    override fun onEvents(player: Player, events: Player.Events) {
+                        retryAllowed.set(player.playWhenReady &&
+                            player.playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_NONE)
+                    }
+                })
                 addAnalyticsListener(object : AnalyticsListener {
                     override fun onAudioPositionAdvancing(eventTime: AnalyticsListener.EventTime, playoutStartSystemTimeMs: Long) {
                         decoded.set(true)
                     }
                 })
                 val item = MediaItem.Builder().setMediaId("fixture").setUri(Uri.parse(LoopbackMp3.URL)).setMimeType(MimeTypes.AUDIO_MPEG).build()
-                setMediaSource(server.source.create(item))
+                setMediaSource(server.source.create(item, retryAllowed = retryAllowed::get))
                 prepare()
                 play()
             }

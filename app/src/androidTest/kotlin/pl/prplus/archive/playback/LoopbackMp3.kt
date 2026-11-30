@@ -1,5 +1,6 @@
 package pl.prplus.archive.playback
 
+import android.os.SystemClock
 import androidx.test.platform.app.InstrumentationRegistry
 import okhttp3.Call
 import okhttp3.Dns
@@ -22,6 +23,7 @@ import java.net.SocketAddress
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import javax.net.SocketFactory
 
 /** All redirects/ranges pass the real archive interceptor and TLS validation; physical TCP is loopback only. */
@@ -30,6 +32,7 @@ internal class LoopbackMp3 : Closeable {
         RANGE, NO_RANGE, UNKNOWN_DURATION, IGNORES_NONZERO, WRONG_OFFSET, SHORT_SPAN, LENGTH_MISMATCH, DISCONNECT, GONE,
         REDIRECT, TWO_REDIRECTS, THREE_REDIRECTS, REDIRECT_BODY, REDIRECT_CHUNKED, ESCAPE,
         CHANGED_LOCATION, CHANGED_TOTAL, CHANGED_ETAG, MISSING_ETAG, WEAK_ETAG,
+        INTERRUPT_TWICE, NON_RANGE_INTERRUPT, RETRY_AFTER_ONCE,
     }
 
     private val fixture = InstrumentationRegistry.getInstrumentation().context.assets.open("archive-tone.mp3").use { it.readBytes() }
@@ -39,6 +42,8 @@ internal class LoopbackMp3 : Closeable {
     private val trust = HandshakeCertificates.Builder().addTrustedCertificate(certificate.certificate).build()
     val requests = CopyOnWriteArrayList<Pair<String?, Long>>()
     val rangeHeaders = CopyOnWriteArrayList<String>()
+    val requestTimes = CopyOnWriteArrayList<Long>()
+    private val injectedFaults = AtomicInteger()
     val ifRangeHeaders = CopyOnWriteArrayList<String>()
     val bytesRead = CopyOnWriteArrayList<Pair<Long, Long>>()
     val cancelled = CopyOnWriteArrayList<Long>()
@@ -60,6 +65,7 @@ internal class LoopbackMp3 : Closeable {
                 rangeHeaders += header.orEmpty()
                 ifRangeHeaders += request.getHeader("If-Range").orEmpty()
                 val range = header?.substringAfter("bytes=")?.substringBefore("-")?.toLongOrNull() ?: 0
+                requestTimes += SystemClock.elapsedRealtime()
                 requests += request.path to range
                 if (range == 0L) firstResponseGate?.await(10, TimeUnit.SECONDS)
                 return when (mode) {
@@ -69,6 +75,9 @@ internal class LoopbackMp3 : Closeable {
                         .setChunkedBody(Buffer().write(fixture), 768)
                         .throttleBody(768, 140, TimeUnit.MILLISECONDS)
                     Mode.DISCONNECT -> MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST)
+                    Mode.RETRY_AFTER_ONCE -> if (injectedFaults.getAndIncrement() == 0)
+                        MockResponse().setResponseCode(503).setHeader("Retry-After", "1")
+                    else media(range, header != null)
                     Mode.REDIRECT -> if (request.path == PATH) redirect(REDIRECT_PATH) else media(range, header != null)
                     Mode.TWO_REDIRECTS, Mode.THREE_REDIRECTS -> when (request.path) {
                         PATH -> redirect(REDIRECT_PATH)
@@ -136,14 +145,15 @@ internal class LoopbackMp3 : Closeable {
         val wrong = offset != 0L && mode == Mode.WRONG_OFFSET
         val short = offset != 0L && mode == Mode.SHORT_SPAN
         val mismatch = offset != 0L && mode == Mode.LENGTH_MISMATCH
-        val ranged = askedForRange && mode != Mode.NO_RANGE && !ignored
+        val sequential = mode == Mode.NO_RANGE || mode == Mode.NON_RANGE_INTERRUPT
+        val ranged = askedForRange && !sequential && !ignored
         val start = if (ranged && !wrong) offset.toInt() else 0
         val end = fixture.lastIndex - if (short || mismatch) 512 else 0
         val extra = if (offset != 0L && mode == Mode.CHANGED_TOTAL) 240 else 0
         val body = Buffer().write(fixture, start, end - start + 1).write(ByteArray(extra))
         return MockResponse().setHeader("Content-Type", "audio/mpeg")
             // Advertise honestly for ranged and deliberately overclaim for the broken modes.
-            .setHeader("Accept-Ranges", if (mode == Mode.NO_RANGE) "none" else "bytes")
+            .setHeader("Accept-Ranges", if (sequential) "none" else "bytes")
             .setBody(body).apply {
                 if (ranged) {
                     setResponseCode(206)
@@ -157,6 +167,12 @@ internal class LoopbackMp3 : Closeable {
                     }
                 }
                 if (offset == 0L && mode != Mode.NO_RANGE) throttleBody(768, 150, TimeUnit.MILLISECONDS)
+                val interrupt = mode == Mode.INTERRUPT_TWICE && injectedFaults.getAndIncrement() < 2 ||
+                    mode == Mode.NON_RANGE_INTERRUPT
+                if (interrupt) {
+                    throttleBody(768, 150, TimeUnit.MILLISECONDS)
+                    setSocketPolicy(SocketPolicy.DISCONNECT_DURING_RESPONSE_BODY)
+                }
                 if (ignored || wrong || short || mismatch) throttleBody(40, 200, TimeUnit.MILLISECONDS)
             }
     }

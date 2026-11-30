@@ -6,7 +6,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -292,9 +291,10 @@ internal fun FeaturedEpisode(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
     ) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                ArchiveArtwork(row.programme ?: episode.title, Modifier.weight(.36f), episode.programme, row.artworkRef)
-                Column(Modifier.weight(.64f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            ArchiveCoverRow(artwork = { modifier ->
+                ArchiveArtwork(row.programme ?: episode.title, modifier, episode.programme, row.artworkRef)
+            }) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(stringResource(if (resumed) R.string.archive_continue_listening else R.string.archive_featured),
                         color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
                     Text(episode.title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold,
@@ -333,28 +333,26 @@ internal fun ArtworkShelf(title: String, tag: String, scroll: LazyListState, til
     if (tiles.isEmpty()) return
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(title, Modifier.padding(horizontal = 18.dp).semantics { heading() }, style = MaterialTheme.typography.titleLarge)
-        BoxWithConstraints(Modifier.fillMaxWidth()) {
-            val width = (maxWidth * .43f).coerceIn(118.dp, 180.dp)
-            LazyRow(
-                modifier = Modifier.fillMaxWidth().testTag("shelf:$tag"),
-                state = scroll,
-                contentPadding = PaddingValues(horizontal = 18.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                items(tiles, key = { it.id }) { tile ->
-                    Column(
-                        Modifier.width(width)
-                            .clip(RoundedCornerShape(15.dp))
-                            .background(MaterialTheme.colorScheme.surfaceContainer)
-                            .clickable(onClick = tile.open, role = Role.Button).testTag("tile:${tile.id}").padding(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(5.dp),
-                    ) {
-                        ArchiveArtwork(tile.artTitle, Modifier.fillMaxWidth(), tile.programme, tile.artworkRef)
-                        Text(tile.title, style = MaterialTheme.typography.titleSmall,
-                            maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        tile.note?.let { note -> Text(note, style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis) }
-                    }
+        val width = LocalArchiveCoverSize.current + 16.dp
+        LazyRow(
+            modifier = Modifier.fillMaxWidth().testTag("shelf:$tag"),
+            state = scroll,
+            contentPadding = PaddingValues(horizontal = 18.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            items(tiles, key = { it.id }) { tile ->
+                Column(
+                    Modifier.width(width)
+                        .clip(RoundedCornerShape(15.dp))
+                        .background(MaterialTheme.colorScheme.surfaceContainer)
+                        .clickable(onClick = tile.open, role = Role.Button).testTag("tile:${tile.id}").padding(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    ArchiveArtwork(tile.artTitle, Modifier.fillMaxWidth(), tile.programme, tile.artworkRef)
+                    Text(tile.title, style = MaterialTheme.typography.titleSmall,
+                        maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    tile.note?.let { note -> Text(note, style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis) }
                 }
             }
         }
