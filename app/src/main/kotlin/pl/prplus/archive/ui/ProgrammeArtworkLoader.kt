@@ -2,6 +2,14 @@ package pl.prplus.archive.ui
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.RectF
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import pl.prplus.archive.catalog.PublicStationBranding
+import pl.prplus.archive.catalog.StationLogoSource
 import android.os.SystemClock
 import android.util.LruCache
 import kotlinx.coroutines.CancellationException
@@ -23,7 +31,10 @@ import java.io.IOException
 import java.util.concurrent.TimeUnit
 
 /** Shared, bounded in-memory image cache. No episode-specific downloads or bundled photos. */
-internal class ProgrammeArtworkCache(private val fetch: suspend (String) -> Bitmap?) {
+internal class ProgrammeArtworkCache(
+    private val stationFetch: (suspend (String) -> Bitmap?)? = null,
+    private val fetch: suspend (String) -> Bitmap?,
+) {
     private val pictures = object : LruCache<String, Bitmap>(16 * 1024 * 1024) {
         override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount
     }
@@ -32,23 +43,29 @@ internal class ProgrammeArtworkCache(private val fetch: suspend (String) -> Bitm
     private val programmes = Mutex()
     suspend fun load(reference: String): Bitmap? {
         val url = PublicStationLogos.url(reference) ?: PublicArtwork.url(reference) ?: return null
+        // A composed station brand is not a raw programme image. Separate
+        // cache identities even when a programme references the old logo URL.
+        val brand = PublicStationLogos.brandingKey(reference).takeIf { stationFetch != null }
+        val key = if (brand != null) reference else url
         // LruCache operations are synchronized internally. Hits never wait on HTTP;
         // a miss shares one of two bounded lanes and rechecks once it acquires it.
         // Classify the resolved URL, not the input token: aliases coalesce too.
-        pictures.get(url)?.let { return it }
-        if (coolingDown(url)) return null
+        pictures.get(key)?.let { return it }
+        if (coolingDown(key)) return null
         val lane = if (PublicStationLogos.isAssetUrl(url)) stations else programmes
         return lane.withLock {
-            pictures.get(url)?.let { return@withLock it }
-            if (coolingDown(url)) return@withLock null
-            val bitmap = try { fetch(url) }
+            pictures.get(key)?.let { return@withLock it }
+            if (coolingDown(key)) return@withLock null
+            val bitmap = try {
+                (if (brand != null) stationFetch?.invoke(brand) else null) ?: fetch(url)
+            }
             catch (cancelled: CancellationException) { throw cancelled }
             catch (_: IOException) { null }
             catch (_: IllegalArgumentException) { null }
             if (bitmap != null) {
-                pictures.put(url, bitmap)
-                failures.remove(url)
-            } else failures.put(url, SystemClock.elapsedRealtime() + 60_000L)
+                pictures.put(key, bitmap)
+                failures.remove(key)
+            } else failures.put(key, SystemClock.elapsedRealtime() + 60_000L)
             bitmap
         }
     }
@@ -66,56 +83,107 @@ internal object ProgrammeArtworkLoader {
         .connectTimeout(4, TimeUnit.SECONDS).readTimeout(5, TimeUnit.SECONDS)
         .callTimeout(8, TimeUnit.SECONDS).build()
 
-    private val cache = ProgrammeArtworkCache(::download)
+    private const val PAGE_BYTES = 4 * 1024 * 1024
+    private const val CSS_BYTES = 2 * 1024 * 1024
+    private const val SVG_BYTES = 256 * 1024
+    private val rasterMimes = setOf("image/jpeg", "image/png", "image/webp", "application/octet-stream")
+    private val svgMimes = setOf("image/svg+xml", "application/xml", "text/xml", "application/octet-stream")
+    private val cache = ProgrammeArtworkCache(stationFetch = ::downloadBrand, fetch = ::download)
     suspend fun load(reference: String): Bitmap? = cache.load(reference)
 
-    private suspend fun download(url: String): Bitmap? = suspendCancellableCoroutine { continuation ->
-        val request = Request.Builder().url(url).header("Accept", "image/jpeg, image/png, image/webp").build()
-        val call = http.newCall(request)
-        continuation.invokeOnCancellation { call.cancel() }
-        call.enqueue(object : Callback {
-            override fun onFailure(call: Call, e: IOException) {
-                if (continuation.isActive) continuation.resume(null)
-            }
+    private data class Payload(val mime: String, val bytes: ByteArray)
 
-            override fun onResponse(call: Call, response: Response) {
-                val bitmap = response.use {
-                    if (!continuation.isActive) null else try { decode(it) }
-                    catch (_: IOException) { null }
-                    catch (_: IllegalArgumentException) { null }
+    private suspend fun downloadBrand(key: String): Bitmap? = withTimeoutOrNull(12_000L) {
+        withContext(Dispatchers.Default) {
+            val brand = PublicStationBranding.resolve(key) { url, css ->
+                val allowed = if (css) setOf("text/css") else setOf("text/html", "application/xhtml+xml")
+                get(url, if (css) "text/css" else "text/html", if (css) CSS_BYTES else PAGE_BYTES, allowed)
+                    ?.bytes?.toString(Charsets.UTF_8)
+            } ?: return@withContext null
+            val bitmap = when (val logo = brand.logo) {
+                is StationLogoSource.InlineSvg -> SafeStationSvg.render(logo.xml)
+                is StationLogoSource.ImageUrl -> {
+                    val svg = logo.url.substringBefore('?').endsWith(".svg", ignoreCase = true)
+                    val payload = get(logo.url, "image/svg+xml, image/jpeg, image/png, image/webp",
+                        if (svg) SVG_BYTES else MAX_BYTES, rasterMimes + svgMimes) ?: return@withContext null
+                    if (svg || payload.mime in (svgMimes - "application/octet-stream") ||
+                        (payload.mime == "application/octet-stream" && payload.bytes.firstOrNull { (it.toInt() and 0xff) > 32 } == '<'.code.toByte())) {
+                        if (payload.bytes.size <= SVG_BYTES) SafeStationSvg.render(payload.bytes.toString(Charsets.UTF_8)) else null
+                    } else decodeRaster(payload.bytes)
                 }
-                if (continuation.isActive) continuation.resume(bitmap)
-            }
-        })
-    }
-
-    private fun decode(response: Response): Bitmap? {
-        return run responseUse@ {
-            if (response.code != 200) return@responseUse null
-            val body = response.body ?: return@responseUse null
-            val mime = body.contentType()?.toString()?.substringBefore(';')?.lowercase()
-            if (mime !in setOf("image/jpeg", "image/png", "image/webp", "application/octet-stream") ||
-                body.contentLength() > MAX_BYTES) return@responseUse null
-            val bytes = ByteArrayOutputStream()
-            body.byteStream().use { stream ->
-                val buffer = ByteArray(8192)
-                while (true) {
-                    val count = stream.read(buffer)
-                    if (count < 0) break
-                    if (bytes.size() + count > MAX_BYTES) return@responseUse null
-                    bytes.write(buffer, 0, count)
-                }
-            }
-            val encoded = bytes.toByteArray()
-            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            BitmapFactory.decodeByteArray(encoded, 0, encoded.size, bounds)
-            if (bounds.outWidth !in 1..8192 || bounds.outHeight !in 1..8192 ||
-                bounds.outWidth.toLong() * bounds.outHeight > 40_000_000L ||
-                bounds.outMimeType !in setOf("image/jpeg", "image/png", "image/webp")) return@responseUse null
-            var sample = 1
-            while (maxOf(bounds.outWidth, bounds.outHeight) / sample > 1024) sample *= 2
-            BitmapFactory.decodeByteArray(encoded, 0, encoded.size,
-                BitmapFactory.Options().apply { inSampleSize = sample })
+            } ?: return@withContext null
+            composeStationBrand(bitmap, brand.backgroundArgb)
         }
     }
+
+    private suspend fun download(url: String): Bitmap? {
+        val payload = get(url, "image/jpeg, image/png, image/webp", MAX_BYTES, rasterMimes) ?: return null
+        return withContext(Dispatchers.Default) { decodeRaster(payload.bytes) }
+    }
+
+    /** Only callers with admitted artwork references or scoped station resources reach this transport. */
+    private suspend fun get(url: String, accept: String, limit: Int, mimes: Set<String>): Payload? =
+        suspendCancellableCoroutine { continuation ->
+            val request = Request.Builder().url(url).header("Accept", accept).build()
+            val call = http.newCall(request)
+            continuation.invokeOnCancellation { call.cancel() }
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    if (continuation.isActive) continuation.resume(null)
+                }
+
+                override fun onResponse(call: Call, response: Response) {
+                    val payload = response.use {
+                        if (!continuation.isActive) null else try { read(it, limit, mimes) }
+                        catch (_: IOException) { null }
+                        catch (_: IllegalArgumentException) { null }
+                    }
+                    if (continuation.isActive) continuation.resume(payload)
+                }
+            })
+        }
+
+    private fun read(response: Response, limit: Int, mimes: Set<String>): Payload? {
+        if (response.code != 200) return null
+        val body = response.body ?: return null
+        val mime = body.contentType()?.toString()?.substringBefore(';')?.lowercase() ?: return null
+        if (mime !in mimes || body.contentLength() > limit) return null
+        val bytes = ByteArrayOutputStream()
+        body.byteStream().use { stream ->
+            val buffer = ByteArray(8192)
+            while (true) {
+                val count = stream.read(buffer)
+                if (count < 0) break
+                if (bytes.size() + count > limit) return null
+                bytes.write(buffer, 0, count)
+            }
+        }
+        return Payload(mime, bytes.toByteArray())
+    }
+
+    private fun decodeRaster(encoded: ByteArray): Bitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(encoded, 0, encoded.size, bounds)
+        if (bounds.outWidth !in 1..8192 || bounds.outHeight !in 1..8192 ||
+            bounds.outWidth.toLong() * bounds.outHeight > 40_000_000L ||
+            bounds.outMimeType !in setOf("image/jpeg", "image/png", "image/webp")) return null
+        var sample = 1
+        while (maxOf(bounds.outWidth, bounds.outHeight) / sample > 1024) sample *= 2
+        return BitmapFactory.decodeByteArray(encoded, 0, encoded.size,
+            BitmapFactory.Options().apply { inSampleSize = sample })
+    }
+}
+
+/** Cache the actual mark and its resolved background together. Only station art
+ * is composed; programme images keep their original transparent Fit frame. */
+internal fun composeStationBrand(logo: Bitmap, backgroundArgb: Int): Bitmap {
+    val result = Bitmap.createBitmap(512, 512, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(result)
+    canvas.drawColor(backgroundArgb)
+    val scale = 440f / maxOf(logo.width, logo.height)
+    val width = logo.width * scale
+    val height = logo.height * scale
+    val rect = RectF((512f - width) / 2, (512f - height) / 2, (512f + width) / 2, (512f + height) / 2)
+    canvas.drawBitmap(logo, null, rect, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
+    return result
 }

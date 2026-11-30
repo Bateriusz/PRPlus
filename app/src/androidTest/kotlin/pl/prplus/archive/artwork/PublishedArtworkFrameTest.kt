@@ -78,7 +78,7 @@ class PublishedArtworkFrameTest {
         for ((id, _, foreground) in marks) for (index in surfaces.indices) {
             val pixels = ui.onNodeWithTag("$id:$index").captureToImage().toPixelMap()
             assertEquals(foreground.toArgb(), pixels[pixels.width / 2, pixels.height / 2].toArgb())
-            val expected = if (id == "trojka") Color(0xff202124) else Color.White
+            val expected = if (id == "trojka") Color(0xffd80372) else Color(0xfffff402)
             // The letterbox and a transparent pixel inside the source see the same plate.
             assertEquals(expected.toArgb(), pixels[pixels.width / 2, pixels.height / 10].toArgb())
             assertEquals(expected.toArgb(), pixels[pixels.width / 10, pixels.height / 2].toArgb())

@@ -20,6 +20,26 @@ import pl.prplus.archive.ui.ProgrammeArtworkCache
 
 @RunWith(AndroidJUnit4::class)
 class ProgrammeArtworkCacheTest {
+    @Test fun composedStationBrandDoesNotReplaceRawProgrammeImageWithSameUrl() = runBlocking {
+        val station = requireNotNull(PublicStationLogos.reference(ArchiveId(PublicRadioArchive.NAMESPACE, "trojka")))
+        val alias = requireNotNull(PublicArtwork.reference(requireNotNull(PublicStationLogos.url(station))))
+        val composed = Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888)
+        val raw = Bitmap.createBitmap(10, 5, Bitmap.Config.ARGB_8888)
+        var stationCalls = 0
+        var rawCalls = 0
+        val cache = ProgrammeArtworkCache(stationFetch = {
+            assertEquals("trojka", it)
+            stationCalls++
+            composed
+        }) { rawCalls++; raw }
+        assertSame(composed, cache.load(station))
+        assertSame(raw, cache.load(alias))
+        assertSame(composed, cache.load(station))
+        assertSame(raw, cache.load(alias))
+        assertEquals(1, stationCalls)
+        assertEquals(1, rawCalls)
+    }
+
     @Test fun slowStationDoesNotBlockProgrammeHitsMissesOrCoalescing() = runBlocking {
         val station = requireNotNull(PublicStationLogos.reference(ArchiveId(PublicRadioArchive.NAMESPACE, "trojka")))
         val stationUrl = requireNotNull(PublicStationLogos.url(station))

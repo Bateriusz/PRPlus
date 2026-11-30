@@ -22,6 +22,7 @@ import androidx.compose.ui.layout.ContentScale
 import android.graphics.Bitmap
 import pl.prplus.archive.catalog.PublicArtwork
 import pl.prplus.archive.catalog.PublicStationLogos
+import pl.prplus.archive.catalog.PublicStationBranding
 import pl.prplus.archive.catalog.Station
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.aspectRatio
@@ -105,14 +106,12 @@ internal fun ArchiveArtwork(
     }
 }
 
-// Pinned publisher assets carry their own unmodified glyph colours. Use a neutral
-// plate only for station marks so white/black lettering survives either app theme.
+// Resolved station brands include the actual background. A raw menu mark
+// falls back to the observed station color (neutral for the other three).
 @Composable
 internal fun PublishedStationLogoFrame(image: Bitmap, station: ArchiveId, modifier: Modifier = Modifier) {
-    val plate = when (station.sourceKey) {
-        "jedynka", "dwojka", "trojka", "pr24" -> Color(0xff202124)
-        else -> Color.White
-    }
+    val plate = PublicStationBranding.defaultBackground(station.sourceKey)?.let { Color(it) }
+        ?: if (station.sourceKey == "pr24") Color(0xff202124) else Color.White
     PublishedArtworkFrame(image, modifier.background(plate))
 }
 

@@ -42,15 +42,49 @@ does not establish redistribution permission.
 
 Published programme images use ContentScale.Fit, centered inside the existing
 square without painting unused space or clipping source pixels. Station marks
-use the same full-image fit, with a neutral plate behind their original alpha:
-charcoal for the white Jedynka, Dwójka, Trójka and PR24 marks, white for the
-dark Czwórka and Chopin marks and the Dzieciom asset. This keeps the station
-marks legible in both appearances without tinting or editing their pixels.
+use the same full-image fit, with the primary station's actual colored
+background for Jedynka, Dwójka, Trójka and Czwórka. The static shared-menu
+mark is a fallback on the observed station color; PR24, Chopin and Dzieciom
+retain their existing neutral plates. This preserves legibility and the
+publisher's glyph colors in both appearances.
 Fallback artwork retains its original rounded shape.
 
-Station logos use a separate fixed identity map (PublicStationLogos.kt).
-These are the publisher's declared assets, not guesses based on names or
-programme metadata:
+Station logos use a separate fixed identity map (PublicStationLogos.kt) as
+a fallback. The four primary-header profiles in PublicStationBranding.kt
+resolve the real mark from the following station pages, using the supplied
+HTML / DevTools evidence from 2026-11-29/30:
+
+| Station | Official page and scoped target | Observed fallback background |
+| --- | --- | --- |
+| jedynka | https://jedynka.polskieradio.pl/ — header nav li.bg-orange, inline SVG viewBox 0 0 126 43 | #F68E1E |
+| dwojka | https://www.polskieradio.pl/8,Dwojka — #onAirModern[data-antenna-id=2] .audition-program .logo, inline CSS background URL b1d62fd1-7370-4c78-8a71-2e2cd153e547.file | #009E61 |
+| trojka | https://trojka.polskieradio.pl/ — header nav li.bg-trojka, inline SVG viewBox 0 0 113 40 | #D80372 |
+| czworka | https://www.polskieradio.pl/10,Czworka — .sticky-menu-content__logo, linked CSS, logotyp_poziomy.eps.svg | #FFF402 |
+
+Resolve the header's inline SVG, scoped img or CSS background-image, and
+its solid background-color (including a simple root CSS variable). Fetch
+only the known HTTPS station homepage and up to three admitted stylesheets
+from that station or its verified theme path. The parser is deliberately
+limited to simple scoped selectors; unknown layouts/styles use the observed
+fallback, not an arbitrary picture. Never execute scripts or load a WebView.
+HTML and CSS are bounded (4 MiB / 2 MiB), SVG 256 KiB; the existing cancellable
+HTTP client disables redirects, cookies and credentials. A station-resolution
+attempt has a 12-second budget. SafeStationSvg renders a bounded, static subset
+of SVG paths and common shapes/solid fills with Compose PathParser and Android
+Canvas; unsupported markup, external references and active content are
+rejected. If a new logo or its format cannot be resolved, use the existing
+publisher mark, then the local cover. No SVG is interpreted in a browser.
+
+Compose the resolved logo at its original aspect ratio on the identified
+background in a 512x512 bitmap and cache it by station identity, separately
+from raw programme images even if their URLs coincide. Cache is process-local
+and resolution is lazy on visible station surfaces, never during the splash;
+station and programme loads remain independent. No added persistent catalogue
+schema or background crawler. The actual Czwórka stylesheet/SVG could not be
+downloaded in the authoring environment; its observed exact asset remains a
+fallback and live APK verification is required.
+
+The following are the original fallback publisher declarations:
 
 | Station key | Publisher declaration (2026-11-29) |
 | --- | --- |
@@ -66,7 +100,7 @@ The first five are from the owner-supplied HTML of
 https://www.polskieradio.pl/10,Czworka, in station-specific program-bar
 anchors. All seven exact URLs are pinned by identity in code, including
 the single Chopin publisher image endpoint; no general new image proxy is
-accepted. The mapping works with existing station rows without a database
+accepted. The fallback mapping and resolver work with existing station rows without a database
 upgrade or extra splash requests. The same image cache and foreground
 cancellation are reused for station chips, rows and detail headers.
 The seven pinned assets were available during the R12 review. Instrumentation
