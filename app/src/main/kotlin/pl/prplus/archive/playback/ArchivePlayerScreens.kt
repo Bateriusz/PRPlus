@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.progressSemantics
 import androidx.compose.foundation.rememberScrollState
@@ -58,6 +57,8 @@ import androidx.compose.ui.unit.dp
 import pl.prplus.archive.R
 import pl.prplus.archive.library.ResumeNotice
 import pl.prplus.archive.ui.ArchiveArtwork
+import pl.prplus.archive.ui.ArchiveCoverViewport
+import pl.prplus.archive.ui.LocalArchiveCoverSize
 import pl.prplus.archive.ui.ArchiveGlyph
 import java.util.Locale
 
@@ -148,72 +149,74 @@ internal fun FullArchivePlayer(state: ArchivePlayerState, playback: ArchivePlaye
             )
         },
     ) { padding ->
-        Column(
-            Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)
-                .verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 10.dp)
-                .testTag("archive-full-player"),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            if (state.connectionFailed) {
-                Text(stringResource(R.string.player_connection_error), color = MaterialTheme.colorScheme.error)
-                TextButton(onClick = playback::connect, modifier = Modifier.heightIn(min = 48.dp)) {
-                    Text(stringResource(R.string.archive_retry))
-                }
-            }
-            if (state.selectionFailed) {
-                Text(
-                    stringResource(R.string.player_selection_error),
-                    Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                    color = MaterialTheme.colorScheme.error,
-                )
-            }
-            if (state.episodeId == null) {
-                Text(stringResource(if (state.connected) R.string.player_empty else R.string.player_connecting))
-                return@Column
-            }
-            ArchiveArtwork(state.programme.ifBlank { state.title }, Modifier.widthIn(max = 184.dp).fillMaxWidth(.66f).testTag("archive-full-art"), state.programmeId, state.programmeArtworkRef)
-            Text(state.title, Modifier.semantics { heading() }, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.headlineSmall)
-            if (state.programme.isNotBlank()) Text(state.programme, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            if (state.station.isNotBlank() && state.station != state.programme) Text(state.station, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text(
-                stringResource(if (state.connected) state.statusLabel() else R.string.player_disconnected),
-                Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                color = if (state.phase == PlayerPhase.ERROR) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
-            )
-            state.resumeNotice?.let {
-                val label = if (it == ResumeNotice.RESTARTED_NO_SEEK) R.string.library_restart_no_seek else R.string.library_restart_changed
-                Text(stringResource(label), Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-            }
-            if (state.connected && state.phase == PlayerPhase.BUFFERING) LinearProgressIndicator(Modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.primary)
-            val duration = state.durationMs?.takeIf { it > 0 }
-            if (state.canSeek && duration != null) {
-                var slide by remember(state.episodeId, duration) { mutableStateOf<Float?>(null) }
-                val seekLabel = stringResource(R.string.player_seek)
-                Slider(
-                    value = slide ?: state.progressFraction() ?: 0f,
-                    onValueChange = { slide = it },
-                    onValueChangeFinished = {
-                        slide?.let { playback.seek((it * duration).toLong()) }
-                        slide = null
-                    },
-                    modifier = Modifier.testTag("archive-player-seek").semantics { contentDescription = seekLabel },
-                    enabled = state.connected && state.phase != PlayerPhase.ERROR,
-                )
-            } else if (state.connected && state.phase in listOf(PlayerPhase.PLAYING, PlayerPhase.PAUSED, PlayerPhase.ENDED)) {
-                Text(stringResource(R.string.player_non_seekable))
-            }
-            Text(playerPosition(state), Modifier.testTag("archive-full-time"), style = MaterialTheme.typography.labelLarge)
-            Button(
-                onClick = playback::toggle, enabled = state.connected,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("archive-player-toggle"),
+        ArchiveCoverViewport {
+            Column(
+                Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)
+                    .verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 10.dp)
+                    .testTag("archive-full-player"),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                ArchiveGlyph(state.toggleIcon(), tint = MaterialTheme.colorScheme.onPrimary)
-                Text(stringResource(state.toggleLabel()), Modifier.padding(start = 8.dp))
-            }
-            TextButton(onClick = { playback.stop(); close() }, enabled = state.connected, modifier = Modifier.heightIn(min = 48.dp)) {
-                ArchiveGlyph(R.drawable.prp_stop, tint = MaterialTheme.colorScheme.primary)
-                Text(stringResource(R.string.player_stop), Modifier.padding(start = 8.dp))
+                if (state.connectionFailed) {
+                    Text(stringResource(R.string.player_connection_error), color = MaterialTheme.colorScheme.error)
+                    TextButton(onClick = playback::connect, modifier = Modifier.heightIn(min = 48.dp)) {
+                        Text(stringResource(R.string.archive_retry))
+                    }
+                }
+                if (state.selectionFailed) {
+                    Text(
+                        stringResource(R.string.player_selection_error),
+                        Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+                if (state.episodeId == null) {
+                    Text(stringResource(if (state.connected) R.string.player_empty else R.string.player_connecting))
+                    return@Column
+                }
+                ArchiveArtwork(state.programme.ifBlank { state.title }, Modifier.size(LocalArchiveCoverSize.current).align(Alignment.CenterHorizontally).testTag("archive-full-art"), state.programmeId, state.programmeArtworkRef)
+                Text(state.title, Modifier.semantics { heading() }, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.headlineSmall)
+                if (state.programme.isNotBlank()) Text(state.programme, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (state.station.isNotBlank() && state.station != state.programme) Text(state.station, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(
+                    stringResource(if (state.connected) state.statusLabel() else R.string.player_disconnected),
+                    Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                    color = if (state.phase == PlayerPhase.ERROR) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+                )
+                state.resumeNotice?.let {
+                    val label = if (it == ResumeNotice.RESTARTED_NO_SEEK) R.string.library_restart_no_seek else R.string.library_restart_changed
+                    Text(stringResource(label), Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                }
+                if (state.connected && state.phase == PlayerPhase.BUFFERING) LinearProgressIndicator(Modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.primary)
+                val duration = state.durationMs?.takeIf { it > 0 }
+                if (state.canSeek && duration != null) {
+                    var slide by remember(state.episodeId, duration) { mutableStateOf<Float?>(null) }
+                    val seekLabel = stringResource(R.string.player_seek)
+                    Slider(
+                        value = slide ?: state.progressFraction() ?: 0f,
+                        onValueChange = { slide = it },
+                        onValueChangeFinished = {
+                            slide?.let { playback.seek((it * duration).toLong()) }
+                            slide = null
+                        },
+                        modifier = Modifier.testTag("archive-player-seek").semantics { contentDescription = seekLabel },
+                        enabled = state.connected && state.phase != PlayerPhase.ERROR,
+                    )
+                } else if (state.connected && state.phase in listOf(PlayerPhase.PLAYING, PlayerPhase.PAUSED, PlayerPhase.ENDED)) {
+                    Text(stringResource(R.string.player_non_seekable))
+                }
+                Text(playerPosition(state), Modifier.testTag("archive-full-time"), style = MaterialTheme.typography.labelLarge)
+                Button(
+                    onClick = playback::toggle, enabled = state.connected,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("archive-player-toggle"),
+                ) {
+                    ArchiveGlyph(state.toggleIcon(), tint = MaterialTheme.colorScheme.onPrimary)
+                    Text(stringResource(state.toggleLabel()), Modifier.padding(start = 8.dp))
+                }
+                TextButton(onClick = { playback.stop(); close() }, enabled = state.connected, modifier = Modifier.heightIn(min = 48.dp)) {
+                    ArchiveGlyph(R.drawable.prp_stop, tint = MaterialTheme.colorScheme.primary)
+                    Text(stringResource(R.string.player_stop), Modifier.padding(start = 8.dp))
+                }
             }
         }
     }

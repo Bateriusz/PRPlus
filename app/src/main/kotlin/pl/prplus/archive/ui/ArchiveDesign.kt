@@ -292,9 +292,10 @@ internal fun FeaturedEpisode(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
     ) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                ArchiveArtwork(row.programme ?: episode.title, Modifier.weight(.36f), episode.programme, row.artworkRef)
-                Column(Modifier.weight(.64f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            ArchiveCoverRow(artwork = { modifier ->
+                ArchiveArtwork(row.programme ?: episode.title, modifier, episode.programme, row.artworkRef)
+            }) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(stringResource(if (resumed) R.string.archive_continue_listening else R.string.archive_featured),
                         color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
                     Text(episode.title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold,
@@ -334,7 +335,7 @@ internal fun ArtworkShelf(title: String, tag: String, scroll: LazyListState, til
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(title, Modifier.padding(horizontal = 18.dp).semantics { heading() }, style = MaterialTheme.typography.titleLarge)
         BoxWithConstraints(Modifier.fillMaxWidth()) {
-            val width = (maxWidth * .43f).coerceIn(118.dp, 180.dp)
+            val width = LocalArchiveCoverSize.current + 16.dp
             LazyRow(
                 modifier = Modifier.fillMaxWidth().testTag("shelf:$tag"),
                 state = scroll,
