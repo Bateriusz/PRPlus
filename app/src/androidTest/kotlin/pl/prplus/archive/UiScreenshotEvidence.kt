@@ -17,6 +17,7 @@ internal fun saveUiScreenshotIf(name: String, accept: (Bitmap) -> Boolean): Bool
         "redesign-programme", "redesign-favourites", "redesign-history", "redesign-full-player", "redesign-partial", "redesign-light",
         "artwork-home", "artwork-catalogue", "artwork-mini", "artwork-full", "artwork-dread-full", "artwork-fallback", "artwork-light", "station-logo-home",
         "artwork-display-diagnostic", "mini-touch-diagnostic",
+        "prp14-episode-list", "prp14-episode-detail", "prp14-full-player",
     ))
     val instrumentation = InstrumentationRegistry.getInstrumentation()
     val screenshot = checkNotNull(instrumentation.uiAutomation.takeScreenshot())

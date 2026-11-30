@@ -6,7 +6,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -334,28 +333,26 @@ internal fun ArtworkShelf(title: String, tag: String, scroll: LazyListState, til
     if (tiles.isEmpty()) return
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(title, Modifier.padding(horizontal = 18.dp).semantics { heading() }, style = MaterialTheme.typography.titleLarge)
-        BoxWithConstraints(Modifier.fillMaxWidth()) {
-            val width = LocalArchiveCoverSize.current + 16.dp
-            LazyRow(
-                modifier = Modifier.fillMaxWidth().testTag("shelf:$tag"),
-                state = scroll,
-                contentPadding = PaddingValues(horizontal = 18.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                items(tiles, key = { it.id }) { tile ->
-                    Column(
-                        Modifier.width(width)
-                            .clip(RoundedCornerShape(15.dp))
-                            .background(MaterialTheme.colorScheme.surfaceContainer)
-                            .clickable(onClick = tile.open, role = Role.Button).testTag("tile:${tile.id}").padding(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(5.dp),
-                    ) {
-                        ArchiveArtwork(tile.artTitle, Modifier.fillMaxWidth(), tile.programme, tile.artworkRef)
-                        Text(tile.title, style = MaterialTheme.typography.titleSmall,
-                            maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        tile.note?.let { note -> Text(note, style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis) }
-                    }
+        val width = LocalArchiveCoverSize.current + 16.dp
+        LazyRow(
+            modifier = Modifier.fillMaxWidth().testTag("shelf:$tag"),
+            state = scroll,
+            contentPadding = PaddingValues(horizontal = 18.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            items(tiles, key = { it.id }) { tile ->
+                Column(
+                    Modifier.width(width)
+                        .clip(RoundedCornerShape(15.dp))
+                        .background(MaterialTheme.colorScheme.surfaceContainer)
+                        .clickable(onClick = tile.open, role = Role.Button).testTag("tile:${tile.id}").padding(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    ArchiveArtwork(tile.artTitle, Modifier.fillMaxWidth(), tile.programme, tile.artworkRef)
+                    Text(tile.title, style = MaterialTheme.typography.titleSmall,
+                        maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    tile.note?.let { note -> Text(note, style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis) }
                 }
             }
         }
