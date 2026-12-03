@@ -81,6 +81,8 @@ jobs:
           mkdir -p "$RUNNER_TEMP/prplus-ci"
           bash ci/android-toolchain.sh instrumentation 2>&1 | tee "$RUNNER_TEMP/prplus-ci/toolchain.log"
       - name: Run instrumented tests on a KVM emulator
+        env:
+          PRP15_CAPTURE_EXACT_BASE: ${{ github.event_name == 'pull_request' && github.head_ref == 'dot/prp15-archive-design' && github.event.pull_request.head.repo.full_name == github.repository }}
         run: bash ci/android-ci.sh instrumentation
       - name: Upload device test and failure evidence
         if: ${{ !cancelled() }}

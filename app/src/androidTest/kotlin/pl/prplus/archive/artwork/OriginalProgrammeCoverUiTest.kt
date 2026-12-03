@@ -146,18 +146,22 @@ class OriginalProgrammeCoverUiTest {
                     assertStation("archive-station-art")
                     back()
                     scrollTo("shelf:programmes")
-                    val referenceSize = assertPublished("tile:${programme.id.sourceKey}").size
-                    assertTrue(referenceSize.width > 0 && abs(referenceSize.width - referenceSize.height) <= 2)
+                    val shelf = assertPublished("tile:${programme.id.sourceKey}").size
+                    assertTrue(shelf.width > 0 && abs(shelf.width - shelf.height) <= 2)
                     click("tile:${programme.id.sourceKey}")
-                    assertSameSize(referenceSize, assertPublished("archive-programme-art"))
+                    val heroSize = assertPublished("archive-programme-art").size
+                    assertTrue("Large square programme hero vs shelf $shelf: $heroSize",
+                        heroSize.width > shelf.width && abs(heroSize.width - heroSize.height) <= 2)
                     scrollTo("row:${nextWiernik.id.sourceKey}")
-                    assertSameSize(referenceSize, assertPublished("row:${nextWiernik.id.sourceKey}"))
+                    val rowSize = assertPublished("row:${nextWiernik.id.sourceKey}").size
+                    assertTrue("Episode rows are square and more compact than the hero",
+                        rowSize.width in 1 until heroSize.width && abs(rowSize.width - rowSize.height) <= 2)
                     scrollTo("row:${first.id.sourceKey}")
-                    assertSameSize(referenceSize, assertPublished("row:${first.id.sourceKey}"))
+                    assertSameSize(rowSize, assertPublished("row:${first.id.sourceKey}"))
                     saveUiScreenshot("prp14-episode-list")
                     click("row:${first.id.sourceKey}")
                     val detail = assertPublished("archive-episode-art")
-                    assertSameSize(referenceSize, detail)
+                    assertSameSize(heroSize, detail)
                     assertCentred("archive-episode-cover-area", detail)
                     saveUiScreenshot("prp14-episode-detail")
                     assertTrue(audio.requests.isEmpty())
@@ -166,12 +170,12 @@ class OriginalProgrammeCoverUiTest {
                         click("playback-entry")
                         eventually { onMain { player.currentMediaItem?.mediaId == first.id.sourceKey && player.isPlaying } }
                         val full = assertPublished("archive-full-art")
-                        assertSameSize(referenceSize, full)
+                        assertSameSize(heroSize, full)
                         assertCentred("archive-full-player", full)
                         saveUiScreenshot("prp14-full-player")
                         back()
                         val mini = assertPublished("archive-mini-art")
-                        assertTrue("Mini player stays compact", mini.size.width < referenceSize.width)
+                        assertTrue("Mini player stays compact", mini.size.width < rowSize.width)
                         assertEquals("All surfaces use one cached publisher image", 1, count.get())
                         assertEquals("Station surfaces use a different shared image", 1, stationCount.get())
                     }

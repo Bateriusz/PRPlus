@@ -86,7 +86,6 @@ internal data class ArchiveShelves(
 
 internal data class ArchiveBrowserState(
     val tab: ArchiveTab = ArchiveTab.HOME,
-    val overlay: Boolean = false,
     val catalogStation: String? = null,
     val shelves: ArchiveShelves = ArchiveShelves(),
     val homeLibraryReady: Boolean = false,
@@ -118,6 +117,7 @@ internal data class ArchiveBrowserState(
     // Non-null only while discovery has queued or is fetching this selection.
     val priorityRoute: ArchiveRoute? = null,
     val programmeImport: ProgrammeImportInfo? = null,
+    val programmePlayable: ArchiveRow? = null,
     val workError: Boolean = false,
     val personalRows: List<PersonalRow> = emptyList(),
     val favourite: Boolean? = null,
@@ -144,11 +144,10 @@ internal class ArchiveBrowserModel(
             .orEmpty().mapNotNull(ArchiveRoute::decode).takeIf { it.firstOrNull() == tab.root }
             ?: listOf(tab.root)
 
-    private fun isOverlay() = stack.any { it in listOf(ArchiveRoute.Search, ArchiveRoute.Import, ArchiveRoute.Settings, ArchiveRoute.CatalogueStatus) }
     private val initialText = saved.get<String>(LINK).orEmpty()
     private val _state = MutableStateFlow(
         ArchiveBrowserState(
-            route = stack.last(), tab = tab, overlay = isOverlay(),
+            route = stack.last(), tab = tab,
             startupRecovery = saved[STARTUP_RECOVERY] ?: false,
             catalogStation = saved[CATALOG_STATION],
             homeLibraryReady = stack.last() != ArchiveRoute.Home || !hasLibrary,
@@ -241,12 +240,29 @@ internal class ArchiveBrowserModel(
         reload()
     }
 
-    /** The ordinary shell is already composed and has loaded its initial local snapshot. */
+    private var programmeAutoAttempt: ArchiveRoute? = null
+    private var programmeAutoWork: ArchiveRoute? = null
+
+    /** The ordinary shell is composed; a retained local snapshot is already visible. */
     fun browseUiVisible() {
         val snapshot = _state.value
-        if (!inForeground || !autoEpisodesPending || snapshot.startup != null || !snapshot.contentReady ||
-            snapshot.work != null || snapshot.route == ArchiveRoute.Import
-        ) return
+        if (!inForeground || snapshot.startup != null || !snapshot.contentReady || snapshot.route == ArchiveRoute.Import) return
+
+        val info = snapshot.programmeImport
+        if (snapshot.route.kind == ArchiveScreenKind.PROGRAMME && programmeAutoAttempt != snapshot.route &&
+            !snapshot.discoveryPaused && (snapshot.work == null || snapshot.work == ArchiveWork.DISCOVERY) &&
+            info != null && !info.complete && info.status.failure == null && info.status.retryNotBefore == null
+        ) {
+            // One focused attempt per visit. Recomposition/reload cannot
+            // restart it; errors and explicitly stopped work require a tap.
+            programmeAutoAttempt = snapshot.route
+            if (priority?.route != snapshot.route) {
+                programmeAutoWork = snapshot.route
+                requestProgrammeEpisodes(snapshot, info)
+            }
+            return
+        }
+        if (!autoEpisodesPending || snapshot.work != null) return
         autoEpisodesPending = false
         discover(automatic = true)
     }
@@ -281,11 +297,12 @@ internal class ArchiveBrowserModel(
     fun open(row: ArchiveRow) = navigate(ArchiveRoute.from(row.key))
 
     fun selectTab(target: ArchiveTab) {
-        if (target == tab) return
+        if (target == tab && stack.size == 1) return
         if (_state.value.work == ArchiveWork.IMPORT) pauseNetworkWork()
+        // Reselect returns to that tab's root; switching restores its independent stack.
+        stack = if (target == tab) listOf(target.root) else tabStack(target)
         tab = target
         saved[TAB] = tab.name
-        stack = tabStack(tab)
         showRoute()
     }
 
@@ -381,6 +398,12 @@ internal class ArchiveBrowserModel(
     fun continueImport() {
         val current = _state.value
         val info = current.programmeImport ?: return
+        programmeAutoAttempt = current.route
+        if (current.work != ArchiveWork.IMPORT && priority?.route != current.route) programmeAutoWork = null
+        requestProgrammeEpisodes(current, info)
+    }
+
+    private fun requestProgrammeEpisodes(current: ArchiveBrowserState, info: ProgrammeImportInfo) {
         if (current.route.kind != ArchiveScreenKind.PROGRAMME || current.work == ArchiveWork.IMPORT) return
         val preview = data.preview(info.link)?.takeUnless { it.isEpisode } ?: return
         val retryGaps = info.status.checkpoint == null && info.status.skippedListings > 0
@@ -584,8 +607,7 @@ internal class ArchiveBrowserModel(
                     // Replace the confirmation screen, keeping the originating
                     // list/search in history. Users can read committed rows
                     // while the explicit programme import keeps advancing.
-                    stack = stack.dropLast(1)
-                    if (stack.last() != selected) stack = stack + selected
+                    stack = stack.dropLast(1).opening(selected)
                     // Even when the preceding screen already equals the target,
                     // publish it after replacing the confirmation screen.
                     showRoute()
@@ -680,23 +702,40 @@ internal class ArchiveBrowserModel(
 
     private fun navigate(route: ArchiveRoute) {
         if (stack.last() != route) {
-            // Keep system Back deterministic and bound the saved navigation history.
-            stack = (stack + route).let { if (it.size <= 20) it else listOf(tab.root) + it.takeLast(19) }
+            stack = stack.opening(route)
             showRoute()
         }
     }
 
+    // For example: Search → programme → Search returns to the existing query
+    // instead of stacking a second copy. Keep the tab root even on long journeys.
+    private fun List<ArchiveRoute>.opening(route: ArchiveRoute): List<ArchiveRoute> {
+        val existing = indexOf(route)
+        if (existing >= 0) return take(existing + 1)
+        return if (size < 20) this + route else listOf(first()) + takeLast(18) + route
+    }
+
     private fun showRoute() {
+        val next = stack.last()
+        if (next != _state.value.route) {
+            programmeAutoAttempt = null
+            val source = programmeAutoWork
+            programmeAutoWork = null
+            if (source != null && next != source) {
+                if (priority?.route == source) stopPriority(source)
+                else if (_state.value.work == ArchiveWork.IMPORT && _state.value.activeImportRoute == source) clearWork()
+            }
+        }
         homeLibraryJob?.cancel()
         homeProgrammes = null
         saved["$ROUTES:${tab.name}"] = ArrayList(stack.map(ArchiveRoute::key))
         _state.update {
             it.copy(
-                route = stack.last(), tab = tab, overlay = isOverlay(), rows = emptyList(), detail = null, hasMore = false,
+                route = stack.last(), tab = tab, rows = emptyList(), detail = null, hasMore = false,
                 offset = pageOffsets.get(tab, stack.last()), shelves = ArchiveShelves(),
                 homeLibraryReady = stack.last() != ArchiveRoute.Home || !hasLibrary,
                 continuationLink = saved.get<String>("continuation:${stack.last().key}"),
-                programmeImport = null,
+                programmeImport = null, programmePlayable = null,
                 personalRows = emptyList(), favourite = null, episodeHistory = null,
                 loading = true, contentReady = false, listError = false, libraryError = false, libraryReadError = false,
             )
@@ -761,6 +800,8 @@ internal class ArchiveBrowserModel(
                         loading = false, contentReady = true,
                         continuationLink = continuation,
                         programmeImport = programmeImport,
+                        programmePlayable = if (route.kind == ArchiveScreenKind.PROGRAMME && offset == 0) rows.firstOrNull { it.hasMp3 }
+                            else it.programmePlayable,
                         importStatus = scoped ?: it.importStatus,
                         rows = rows.take(if (route.kind == ArchiveScreenKind.SEARCH) SEARCH_LIMIT else limit),
                         personalRows = personal.take(limit), shelves = shelves,
@@ -771,11 +812,35 @@ internal class ArchiveBrowserModel(
                     )
                 }
                 if (home != null) reloadHomeLibrary()
+                if (key?.kind == EntryKind.PROGRAMME && (offset != 0 || rows.size > limit && rows.none { it.hasMp3 })) {
+                    val selected = try {
+                        newestPlayable(key)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        // This isolated affordance cannot hide committed rows.
+                        null
+                    }
+                    _state.update { old -> if (old.route == route) old.copy(programmePlayable = selected) else old }
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
                 _state.update { it.copy(loading = false, listError = true) }
             }
+        }
+    }
+
+    private suspend fun newestPlayable(key: EntryKey): ArchiveRow? {
+        // The repository orders newest first. Do not let the currently
+        // visible page or unsupported locators change the hero play policy.
+        val count = 80
+        var offset = 0
+        while (true) {
+            val rows = data.rows(EntryKind.EPISODE, key, count, offset)
+            rows.firstOrNull { it.hasMp3 }?.let { return it }
+            if (rows.size < count || offset > Int.MAX_VALUE - count) return null
+            offset += count
         }
     }
 

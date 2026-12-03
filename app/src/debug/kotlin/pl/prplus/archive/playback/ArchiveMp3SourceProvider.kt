@@ -1,7 +1,6 @@
 package pl.prplus.archive.playback
 
 import android.content.Context
-import android.graphics.Bitmap
 import pl.prplus.archive.ui.ProgrammeArtworkCache
 import pl.prplus.archive.ui.ProgrammeArtworkLoader
 import androidx.media3.common.Player
@@ -57,8 +56,8 @@ internal fun appPublicCatalogue() = LocalPlaybackFixture.configuration?.catalogu
 internal fun startupCatalogueEnabled() = !LocalCatalogueTesting.offlineInstrumentation ||
     LocalPlaybackFixture.configuration?.catalogue != null
 
-internal suspend fun loadAppProgrammeArtwork(reference: String): Bitmap? {
-    LocalPlaybackFixture.configuration?.artworkCache?.let { return it.load(reference) }
+internal fun appArtworkCache(context: Context): ProgrammeArtworkCache? {
+    LocalPlaybackFixture.configuration?.artworkCache?.let { return it }
     if (LocalCatalogueTesting.offlineInstrumentation) return null
-    return ProgrammeArtworkLoader.load(reference)
+    return ProgrammeArtworkLoader.cache(context)
 }

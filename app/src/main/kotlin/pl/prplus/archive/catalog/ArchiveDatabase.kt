@@ -37,7 +37,7 @@ private fun ArchiveNamespace.syncKey(scope: String?): String =
 internal class InvalidPage(val failure: SourceFailure) : Exception()
 
 internal class ArchiveDatabase(context: Context, name: String?) :
-    SQLiteOpenHelper(context.applicationContext, name, null, 8) {
+    SQLiteOpenHelper(context.applicationContext, name, null, 9) {
 
     override fun onConfigure(db: SQLiteDatabase) {
         db.setForeignKeyConstraintsEnabled(true)
@@ -64,6 +64,7 @@ internal class ArchiveDatabase(context: Context, name: String?) :
                 unavailable_reason TEXT,
                 catalogue_ref TEXT,
                 artwork_ref TEXT,
+                description TEXT,
                 search_terms TEXT NOT NULL,
                 broadcast_terms TEXT NOT NULL,
                 generation INTEGER NOT NULL,
@@ -132,7 +133,14 @@ internal class ArchiveDatabase(context: Context, name: String?) :
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        check(oldVersion in 1..7 && newVersion == 8)
+        check(oldVersion in 1..8 && newVersion == 9)
+        // Nullable metadata only. No index rebuild, invalidation of completed tickets,
+        // or automatic source requests; existing rows gain descriptions on normal observations.
+        val hasDescription = db.rawQuery("PRAGMA table_info(archive_entry)", null).use { rows ->
+            val name = rows.getColumnIndexOrThrow("name")
+            generateSequence { if (rows.moveToNext()) rows.getString(name) else null }.any { it == "description" }
+        }
+        if (!hasDescription) db.execSQL("ALTER TABLE archive_entry ADD COLUMN description TEXT")
         if (oldVersion == 1) {
             db.execSQL("ALTER TABLE archive_sync ADD COLUMN skipped_listings INTEGER NOT NULL DEFAULT 0")
             db.execSQL("ALTER TABLE archive_sync ADD COLUMN last_observed_at INTEGER")
@@ -147,7 +155,7 @@ internal class ArchiveDatabase(context: Context, name: String?) :
         // Older public indices did not observe programme artwork. Re-observe
         // only already-successful first pages once, after the next directory splash.
         // Never clear episode records, deeper receipts or personal history.
-        if (oldVersion >= 6) db.execSQL("""UPDATE public_page SET outcome=NULL
+        if (oldVersion in 6..7) db.execSQL("""UPDATE public_page SET outcome=NULL
             WHERE category!=0 AND page=1 AND outcome='OK' AND EXISTS (
                 SELECT 1 FROM archive_entry e WHERE e.source=? AND e.kind='PROGRAMME'
                 AND e.source_id=public_page.station||':'||public_page.category
@@ -317,6 +325,7 @@ internal class ArchiveDatabase(context: Context, name: String?) :
                                 val provenance = entry.provenance
                                 val artwork = old?.provenance?.artworkRef
                                 entry.copy(
+                                    description = entry.description ?: old?.description,
                                     presenters = entry.presenters.ifEmpty { old?.presenters.orEmpty() },
                                     provenance = if (entry.id.namespace == PublicRadioArchive.NAMESPACE &&
                                         provenance != null && provenance.artworkRef == null &&
@@ -339,10 +348,14 @@ internal class ArchiveDatabase(context: Context, name: String?) :
                                     ref?.locator == "mp3:$exactDetailId" && entry.programme == old?.programme &&
                                     (entry.media == ArchiveMedia.Unknown || (incoming == priorPath &&
                                         entry.media == ArchiveMedia.Unavailable(Unavailability.UNSUPPORTED_LOCATOR)))
+                                val provenance = if (keepDetail) old?.provenance else entry.provenance
+                                val artwork = entry.provenance?.artworkRef ?: old?.provenance?.artworkRef
                                 entry.copy(
+                                    description = entry.description ?: old?.description,
                                     durationSeconds = entry.durationSeconds ?: old?.durationSeconds,
                                     media = if (keepDetail) checkNotNull(ref) else entry.media,
-                                    provenance = if (keepDetail) old?.provenance else entry.provenance,
+                                    provenance = if (entry.id.namespace == PublicRadioArchive.NAMESPACE && PublicArtwork.url(artwork) != null)
+                                        provenance?.copy(artworkRef = artwork) else provenance,
                                 )
                             }
                             else -> entry
@@ -677,6 +690,7 @@ internal class ArchiveDatabase(context: Context, name: String?) :
             put("parent_kind", parent?.kind?.name)
             put("parent_id", parent?.id?.sourceKey)
             put("title", entry.title)
+            put("description", (entry as? Programme)?.description ?: episode?.description)
             put("presenters", JSONArray(presenters).toString())
             put("broadcast_wall_time", episode?.broadcastTime?.local?.toString())
             put("broadcast_offset_time", (episode?.broadcastTime as? BroadcastTime.WithOffset)?.time?.toString())
@@ -719,14 +733,14 @@ internal class ArchiveDatabase(context: Context, name: String?) :
         if (kind == EntryKind.STATION) return Station(id, title, provenance)
         val names = JSONArray(text("presenters")!!).let { list -> List(list.length()) { list.getString(it) } }
         val parent = ArchiveId(source, text("parent_id")!!)
-        if (kind == EntryKind.PROGRAMME) return Programme(id, parent, title, names, provenance)
+        if (kind == EntryKind.PROGRAMME) return Programme(id, parent, title, names, provenance, text("description"))
         val timing = text("broadcast_offset_time")?.let { BroadcastTime.WithOffset(OffsetDateTime.parse(it)) }
             ?: text("broadcast_wall_time")?.let { BroadcastTime.Local(LocalDateTime.parse(it)) }
         val part = text("part_group")?.let { BroadcastPart(ArchiveId(source, it), number("part_number")!!.toInt()) }
         val media = text("media_reference")?.let { ArchiveMedia.Reference(it) }
             ?: text("unavailable_reason")?.let { ArchiveMedia.Unavailable(Unavailability.valueOf(it)) }
             ?: ArchiveMedia.Unknown
-        return Episode(id, parent, title, names, timing, number("duration_seconds"), part, media, provenance)
+        return Episode(id, parent, title, names, timing, number("duration_seconds"), part, media, provenance, text("description"))
     }
 }
 

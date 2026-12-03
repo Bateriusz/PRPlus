@@ -109,6 +109,15 @@ the expected pixels; no external image or image cache is involved.
 
 Do not require production endpoints, private credentials or copyrighted audio for deterministic tests.
 
+
+## PRP-15 before/after visual evidence
+
+The `android-instrumentation-evidence` artifact contains paired `ui-screenshots/prp15-before-*.png` and `prp15-after-*.png` for Home, Trójka and Czwórka station catalogues, programme and episode details, the full player, and the return to Home with the same paused audio session and warm artwork. Before and after are screenshots from the same Android API 36 emulator using the same real app entry point and deterministic test fixture, not design mockups or the owner's reference images.
+
+The candidate remains subject to the normal complete emulator suite. For the same-repository `dot/prp15-archive-design` pull request only, a separate bounded phase runs the single comparison fixture on a detached checkout of the exact GitHub event base. The base must be the first parent of the tested PR merge tree. Only the two instrumentation fixture files are copied into the base worktree; production code, dependencies and resources are unchanged. `prp15-provenance.txt` records both checkout identities, candidate and baseline APK SHA-256 values, and the fixture hashes. `prp15-before-gradle.log` and `prp15-before-junit/` identify base execution separately from the candidate gate. Missing or invalid required PNGs fail the evidence phase without hiding the application reports.
+
+The fixture seeds metadata through a private Room database, draws original synthetic covers, uses the actual station identity resolver with substitute badge bitmaps, and plays the already-existing repository fixture through TLS loopback only. On the candidate it asserts two equal square covers and correct station badges, fallback text and accessible programme names, centered same-size hero covers, persistent tabs, unchanged selected episode during tab switches, no audio request before an explicit play action, and one shared source request despite Home, catalogue, detail, and playback navigation. Controlled cache and recovery behavior continue to be exercised by their separate instrumentation tests. Emulator evidence does not replace owner validation on a real device.
+
 ## Failure diagnostics and review
 
 On each Actions run, open the job summary, then **Artifacts**. The upload steps

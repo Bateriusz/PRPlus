@@ -67,6 +67,22 @@ class PublicRadioArchiveTest {
         assertTrue(terminal.removals.isEmpty())
     }
 
+    @Test fun optionalSummariesAreScopedPlainTextNeverInferredFromOtherRecordsOrSiteMetadata() {
+        val programme = PublicProgrammeLink(901, archived)
+        val rows = listOf(
+            """{"articleId":1,"title":"One","description":"<p>Krótki   <em>opis</em>.</p>"}""",
+            """{"articleId":2,"title":"Two","description":"<script>payload</script>"}""",
+            """{"articleId":3,"title":"Three","lead":42,"extra":{"description":"Unrelated"}}""",
+            """{"articleId":4,"title":"Four","description":"${'$'}L3"}""",
+        )
+        val html = stream(archived, """{"antenna":"trojka","categoryId":901,"showName":"Audycja",
+            "showDescription":"Opis redakcji.","total":4,"showEpisodes":[${rows.joinToString(",")}]}""",
+            links = """<meta name="description" content="Not a programme summary">""")
+        val result = PublicCatalogueHtml.episodes(html, station, programme, 1)
+        assertEquals("Opis redakcji.", result.description)
+        assertEquals(listOf("Krótki opis.", null, null, null), result.episodes.map(Episode::description))
+    }
+
     @Test
     fun resumeRefetchesDirectoryAndDetectsChangedOrderingOrCoverage() = runBlocking {
         val initial = directory(station, "inne-nagrania,707", "Jedna" to 707)

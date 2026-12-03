@@ -9,6 +9,7 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -20,6 +21,21 @@ import pl.prplus.archive.ui.ProgrammeArtworkCache
 
 @RunWith(AndroidJUnit4::class)
 class ProgrammeArtworkCacheTest {
+    @Test fun decodedMemoryBudgetEvictsByAllocationAndPeekNeverStartsIO() = runBlocking {
+        val first = "pr-art:/00000000-0000-4000-8000-000000000001.png"
+        val second = "pr-art:/00000000-0000-4000-8000-000000000002.png"
+        val bitmap = Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888)
+        var requests = 0
+        val cache = ProgrammeArtworkCache(memoryBytes = bitmap.allocationByteCount) { requests++; bitmap }
+        assertNull(cache.peek(first))
+        assertSame(bitmap, cache.load(first))
+        assertSame(bitmap, cache.peek(first))
+        assertSame(bitmap, cache.load(second))
+        assertNull(cache.peek(first))
+        assertSame(bitmap, cache.peek(second))
+        assertEquals(2, requests)
+    }
+
     @Test fun composedStationBrandDoesNotReplaceRawProgrammeImageWithSameUrl() = runBlocking {
         val station = requireNotNull(PublicStationLogos.reference(ArchiveId(PublicRadioArchive.NAMESPACE, "trojka")))
         val alias = requireNotNull(PublicArtwork.reference(requireNotNull(PublicStationLogos.url(station))))

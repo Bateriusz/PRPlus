@@ -18,6 +18,8 @@ data class ArchiveId(val namespace: ArchiveNamespace, val sourceKey: String) {
     }
 }
 
+internal const val MAX_DESCRIPTION_LENGTH = 4096
+
 enum class EntryKind { STATION, PROGRAMME, EPISODE }
 
 data class EntryKey(val kind: EntryKind, val id: ArchiveId)
@@ -53,6 +55,7 @@ data class Programme(
     override val title: String,
     val presenters: List<String> = emptyList(),
     override val provenance: ArchiveProvenance? = null,
+    val description: String? = null,
 ) : ArchiveEntry
 
 sealed interface BroadcastTime {
@@ -93,6 +96,7 @@ data class Episode(
     val part: BroadcastPart? = null,
     val media: ArchiveMedia = ArchiveMedia.Unknown,
     override val provenance: ArchiveProvenance? = null,
+    val description: String? = null,
 ) : ArchiveEntry
 
 data class ArchiveCounts(val stations: Long, val programmes: Long, val episodes: Long) {

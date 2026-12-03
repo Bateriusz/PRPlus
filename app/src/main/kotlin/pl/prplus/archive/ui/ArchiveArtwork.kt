@@ -16,7 +16,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.LifecycleOwner
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
-import pl.prplus.archive.playback.loadAppProgrammeArtwork
+import pl.prplus.archive.playback.appArtworkCache
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import android.graphics.Bitmap
@@ -55,19 +55,46 @@ internal fun ArchiveEntryArtwork(row: ArchiveRow, modifier: Modifier = Modifier)
 @Composable
 internal fun ArchiveArtwork(
     title: String, modifier: Modifier = Modifier, programme: ArchiveId? = null,
-    artworkRef: String? = null, station: ArchiveId? = null,
+    artworkRef: String? = null, station: ArchiveId? = null, fallbackArtworkRef: String? = null,
 ) {
     val reference = if (station != null) PublicStationLogos.reference(station)
         else artworkRef?.takeIf { programme != null && PublicArtwork.url(it) != null }
+    val fallback = fallbackArtworkRef?.takeIf { station == null && programme != null && PublicArtwork.url(it) != null }
+    val state = rememberArchiveArtworkState(reference, fallback)
+    if (state.pending && state.bitmap == null) Box(modifier.aspectRatio(1f))
+    else ArchiveArtworkFrame(title, modifier, programme, station, state.bitmap)
+}
+
+internal data class ArtworkState(val bitmap: Bitmap?, val pending: Boolean = false, val sourceRef: String? = null)
+
+/** The same admitted source and application cache as ArchiveArtwork, also for hero palettes. */
+@Composable
+internal fun rememberArchiveArtworkBitmap(artworkRef: String?, fallbackArtworkRef: String? = null): Bitmap? =
+    rememberArchiveArtworkState(artworkRef, fallbackArtworkRef).bitmap
+
+@Composable
+internal fun rememberArchiveArtworkState(reference: String?, fallback: String? = null): ArtworkState {
     val context = LocalContext.current
+    val cache = remember(context) { appArtworkCache(context) }
     val owner = remember(context) { context.artworkLifecycleOwner() }
     val scope = rememberCoroutineScope()
-    var bitmap by remember(reference) { mutableStateOf<Bitmap?>(null) }
-    DisposableEffect(reference, owner) {
+    val primary = reference ?: fallback
+    val secondary = fallback?.takeUnless { it == primary }
+    var state by remember(cache, primary, secondary) {
+        val main = primary?.let { cache?.peek(it) }
+        val cached = main ?: secondary?.let { cache?.peek(it) }
+        mutableStateOf(ArtworkState(cached, primary != null && cache != null && cached == null,
+            if (main != null) primary else secondary?.takeIf { cached != null }))
+    }
+    DisposableEffect(cache, primary, secondary, owner) {
         var request: Job? = null
         fun start() {
-            if (reference != null && bitmap == null && request?.isActive != true) {
-                request = scope.launch { bitmap = loadAppProgrammeArtwork(reference) }
+            if (primary != null && cache != null && request?.isActive != true) {
+                request = scope.launch {
+                    val main = cache.load(primary)
+                    val image = main ?: secondary?.let { cache.load(it) }
+                    state = ArtworkState(image, sourceRef = if (main != null) primary else secondary?.takeIf { image != null })
+                }
             }
         }
         val observer = LifecycleEventObserver { _, event ->
@@ -78,12 +105,19 @@ internal fun ArchiveArtwork(
             }
         }
         owner?.lifecycle?.addObserver(observer)
-        if (owner?.lifecycle?.currentState?.isAtLeast(Lifecycle.State.STARTED) == true) start()
+        // addObserver replays ON_START synchronously for an already started lifecycle.
+        if (owner == null) start()
         onDispose {
             owner?.lifecycle?.removeObserver(observer)
             request?.cancel()
         }
     }
+    return state
+}
+
+@Composable
+internal fun ArchiveArtworkFrame(title: String, modifier: Modifier = Modifier, programme: ArchiveId? = null,
+    station: ArchiveId? = null, bitmap: Bitmap?) {
     val design = remember(programme, title) { programmeCoverDesign(programme, title) }
     val identity = programme?.let { Modifier.testTag(programmeCoverTag(it)) } ?: Modifier
     Box(modifier.aspectRatio(1f)) {

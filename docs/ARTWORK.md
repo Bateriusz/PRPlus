@@ -1,7 +1,10 @@
 # PRPlus programme artwork
 
 Owner decision in PRP-13 / PR #25: use the one image published for each
-programme on its Polish Radio page for that programme and every episode.
+programme on its Polish Radio page. PRP-15 additionally uses an available,
+identity-bound episode image on the episode/player screen; if absent or
+unloadable it tries the programme image. No separate episode image requests
+are scheduled during archive discovery.
 The original PRP-11 local covers remain fallbacks, not the primary images.
 No broadcaster image bytes are included in the repository or APK.
 
@@ -11,18 +14,57 @@ listing supplies its header image when indexed. No additional image or episode
 requests occur during the splash. Only known static.prsa.pl image paths and
 bounded numeric format variants (including validated direct URLs embedded
 in a Next.js image tag) are admitted. Store an opaque pr-art reference in
-the existing programme artwork_ref column; episode records never duplicate it.
+the corresponding catalogue record. Only episode-specific source evidence
+provides an episode reference; the programme fallback remains a distinct
+identity, not a fabricated episode image. A unique genuine square image
+explicitly declared by the publisher (width = height) takes priority on a
+scoped programme/episode row. Never guess a square URL, derive it from a
+format number, or change an allowlist to find one.
 A missing image on a later observation does not erase the known reference.
 The v8 upgrade reopens only previously observed first pages that lack artwork
 once, after the directory phase, to backfill existing indices.
 
-Home, catalogue, favourites, history, programme/episode details and both
-player screens resolve the same parent identity. The player service passes
-only the opaque reference in its private Media3 item extras. Visible artwork
-loads asynchronously through a shared 16 MiB bitmap LRU cache; one in-flight fetch per class (station or programme), cache hits without waiting on HTTP, short failure cooldown, bounded content/decode size, HTTPS,
-no cookies, credentials, redirects or persistent image cache. Unavailable
-or unrecognized source artwork uses the original local cover. Leaving a screen
-or foreground cancels its pending image request. No audio policy changes.
+### Loading audit and cache contract
+
+Home shelves/chips, catalogue rows, the station programme grid, search,
+favourites/history, programme and episode heroes, mini-player and full player
+all use the same application-scoped loader. Media3 carries only opaque
+references. Previously, even a RAM hit was requested from a Compose effect
+*after* displaying the generic cover, and a process restart lost every image.
+A flash was therefore not evidence of a second HTTP GET. The new renderer
+looks up RAM when binding a source, preserves the previous valid pixels during
+refresh, and reserves the square without briefly drawing incorrect fallback
+art while a cold lookup completes. Leaving the composition or foreground
+cancels pending work. The missing/unavailable fallback is still deterministic.
+
+- One shared 16 MiB decoded bitmap LRU; one canonical decoded raster master
+  (up to 1,024 px long edge) is shared by grid, hero and player sizes rather
+  than downsampling a thumbnail a second time. Keep the publisher's requested
+  format variant distinct. Composed 512 px station marks have their own keys.
+- App-private cache directory: at most 48 MiB and 256 entries, LRU by disk
+  access, atomic metadata + lossless PNG replacement. The cache only persists
+  validated display pixels, not HTML, CSS, source URLs, error bodies or audio.
+  No second HTTP client, image CDN, new permissions or service/cache of audio.
+- Fresh hits use no transport, even after a cold start offline. Source
+  Cache-Control / Expires / Date / Age constrain freshness to at most 24h.
+  A stale raster uses ETag/Last-Modified when supplied; 304 refreshes its
+  metadata and 200 replaces its pixels. Composite marks refresh from their
+  contributing station sources rather than applying one component's validator
+  to the whole mark. A temporary menu-mark fallback refreshes within 10 min.
+- No-store is not retained. No-cache or must-revalidate cannot serve stale on
+  transport failure. Otherwise an offline/temporary failure may retain a
+  successful image for at most seven days from validation (not seven days per
+  retry). A permanent rejection/invalid image evicts it. Negative results have
+  only a 60-second RAM cooldown. Concurrent consumers coalesce by source;
+  another network miss cannot hold up a fresh RAM or disk hit.
+- The existing origin checks, HTTPS, bounds, anonymous requests and
+  no-redirect policy still apply. Android's cache eviction or app-data clearing
+  may remove images. No broadcaster artwork is shipped in fixtures or the APK.
+  `ProgrammeArtworkDiskTest` exercises the real OkHttp + bitmap + disk path
+  with counted loopback TLS traffic, conditional responses and simulated
+  network loss. `ProgrammeArtworkCacheTest` covers concurrency, allocation
+  limits, station/raw identities and fallback. UI coverage checks actual
+  source reuse across routes rather than inferring network traffic from frames.
 
 The owner supplied the Wiernik programme HTML on 2026-11-29. Its completed
 Flight listing contains antenna trojka, categoryId 9101, showName, total 312,
@@ -40,8 +82,11 @@ does not establish redistribution permission.
 
 ## Published image framing and official station logos
 
-Published programme images use ContentScale.Fit, centered inside the existing
-square without painting unused space or clipping source pixels. Station marks
+Published programme/episode images use ContentScale.Fit, centered in their
+square frame; non-square art is not stretched or center-cropped. The grid
+and detail layouts round the outer tile and can tint the surrounding surface.
+Programme and episode/full-player heroes share one size. Rows, shelf tiles
+and the mini-player have their own sizes. Station marks
 use the same full-image fit, with the primary station's actual colored
 background for Jedynka, Dwójka, Trójka and Czwórka. The static shared-menu
 mark is a fallback on the observed station color; PR24, Chopin and Dzieciom
@@ -79,8 +124,9 @@ publisher mark, then the local cover. No SVG is interpreted in a browser.
 
 Compose the resolved logo at its original aspect ratio on the identified
 background in a 512x512 bitmap and cache it by station identity, separately
-from raw programme images even if their URLs coincide. Cache is process-local
-and resolution is lazy on visible station surfaces, never during the splash;
+from raw programme images even if their URLs coincide. Both RAM and private
+disk tiers are shared. Resolution is lazy on visible station surfaces,
+never during the splash;
 station and programme loads remain independent. No added persistent catalogue
 schema or background crawler. The actual Czwórka stylesheet/SVG could not be
 downloaded in the authoring environment; its observed exact asset remains a

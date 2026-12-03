@@ -5,6 +5,7 @@ import androidx.annotation.StringRes
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -31,6 +32,9 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconToggleButton
+import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -58,6 +62,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.font.FontWeight
@@ -96,13 +101,6 @@ internal fun ArchiveBrowserScreen(
 ) {
     val state by model.state.collectAsState()
     val startup = state.startup
-    if (startup != null) {
-        ArchiveStartupScreen(startup, model::pauseNetworkWork)
-        return
-    }
-    // A fast retry can enter and leave its work state between Compose frames.
-    // Observe the handoff itself, not only the transient work/idle transition.
-    LaunchedEffect(state.episodeHandoffPending, state.contentReady, state.work, state.route) { model.browseUiVisible() }
     val holder = rememberSaveableStateHolder()
     val recentScrollKeys = rememberSaveable { arrayListOf<String>() }
     val player = playback?.state?.collectAsState()?.value ?: ArchivePlayerState()
@@ -130,18 +128,33 @@ internal fun ArchiveBrowserScreen(
             fullPlayer = playerPanel.show
         }
     }
-    if (fullPlayer && playback != null) {
-        BackHandler { fullPlayer = false }
-        FullArchivePlayer(player, playback, close = { fullPlayer = false })
-        return
+    val showingPlayer = fullPlayer && playback != null
+    // A fast retry can finish between frames. Observe the receipt as well as the
+    // transition; never start a browse-only action from an obscuring presentation.
+    LaunchedEffect(startup == null, showingPlayer, state.episodeHandoffPending,
+        state.contentReady, state.work, state.route, state.programmeImport) {
+        if (startup == null && !showingPlayer) model.browseUiVisible()
     }
-    BackHandler(state.route != ArchiveRoute.Home || state.tab != ArchiveTab.HOME, model::back)
+    val focus = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    BackHandler(showingPlayer || (startup == null && (state.route != ArchiveRoute.Home || state.tab != ArchiveTab.HOME))) {
+        if (showingPlayer) fullPlayer = false else model.back()
+    }
+    // The player is a global presentation over the current tab, not another Media3
+    // session. Leaving it, including via the notification or tabs, never stops audio.
+    fun chooseTab(target: ArchiveTab) {
+        focus.clearFocus(force = true)
+        keyboard?.hide()
+        if (startup != null) model.pauseNetworkWork()
+        fullPlayer = false
+        model.selectTab(target)
+    }
     val screenTitle = when (state.route.kind) {
         ArchiveScreenKind.HOME -> stringResource(R.string.archive_title)
         ArchiveScreenKind.CATALOGUE, ArchiveScreenKind.STATION -> stringResource(R.string.archive_programmes)
         ArchiveScreenKind.SEARCH -> stringResource(R.string.archive_search)
         ArchiveScreenKind.IMPORT -> stringResource(R.string.archive_add_link)
-        ArchiveScreenKind.PROGRAMME -> stringResource(R.string.archive_episodes)
+        ArchiveScreenKind.PROGRAMME -> stringResource(R.string.archive_programme)
         ArchiveScreenKind.EPISODE -> stringResource(R.string.archive_episode)
         ArchiveScreenKind.FAVOURITES -> stringResource(R.string.library_favourites)
         ArchiveScreenKind.HISTORY -> stringResource(R.string.library_history)
@@ -153,7 +166,16 @@ internal fun ArchiveBrowserScreen(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
-            ArchiveHeader(
+            if (showingPlayer) {
+                TopAppBar(
+                    title = { Text(stringResource(R.string.player_title), Modifier.semantics { heading() }) },
+                    navigationIcon = {
+                        IconButton(onClick = { fullPlayer = false }, modifier = Modifier.testTag("archive-back")) {
+                            ArchiveGlyph(R.drawable.prp_back, R.string.archive_back)
+                        }
+                    },
+                )
+            } else if (startup == null) ArchiveHeader(
                 title = screenTitle,
                 branded = state.route in listOf(ArchiveRoute.Home, ArchiveRoute.Catalogue),
                 search = state.route == ArchiveRoute.Search,
@@ -167,18 +189,43 @@ internal fun ArchiveBrowserScreen(
         bottomBar = {
             // One owner for the whole mini+tabs region, including when only the
             // keyboard or navigation bar is visible. Both insets are consumed once.
-            Column(
+            BoxWithConstraints(
                 Modifier.fillMaxWidth()
                     .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime).only(WindowInsetsSides.Bottom))
                     .testTag("archive-bottom"),
             ) {
-                if (player.episodeId != null && playback != null) {
-                    ArchiveMiniPlayer(player, playback, open = { fullPlayer = true })
+                val mini: (@Composable () -> Unit)? =
+                    if (!showingPlayer && player.episodeId != null && playback != null) {
+                        { ArchiveMiniPlayer(player, playback, open = { fullPlayer = true }) }
+                    } else null
+                val tabs: @Composable () -> Unit = { ArchiveTabBar(state.tab) { chooseTab(it) } }
+                // Especially with the landscape IME, two stacked bars would
+                // consume almost the entire route. Use horizontal space instead.
+                if (mini != null && maxWidth >= 560.dp && maxHeight <= 420.dp) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.weight(.42f)) { mini() }
+                        Box(Modifier.weight(.58f)) { tabs() }
+                    }
+                } else {
+                    Column(Modifier.fillMaxWidth()) { mini?.invoke(); tabs() }
                 }
-                if (!state.overlay) ArchiveTabBar(state.tab, model::selectTab)
             }
         },
     ) { padding ->
+        if (showingPlayer && playback != null) {
+            Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)) {
+                ArchiveCoverViewport {
+                    FullArchivePlayer(player, playback, close = { fullPlayer = false })
+                }
+            }
+            return@Scaffold
+        }
+        if (startup != null) {
+            Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)) {
+                ArchiveStartupScreen(startup, model::pauseNetworkWork)
+            }
+            return@Scaffold
+        }
         // Keep the viewport subcomposition above the route's saveable provider.
         // Otherwise removing a route can dispose the measured list before the
         // provider snapshots its live vertical anchor.
@@ -384,84 +431,52 @@ internal fun ArchiveBrowserScreen(
                             }
                         }
                         else -> {
-                            if (state.route.kind == ArchiveScreenKind.STATION ||
-                                state.route.kind == ArchiveScreenKind.PROGRAMME ||
-                                state.route.kind in listOf(ArchiveScreenKind.HOME, ArchiveScreenKind.CATALOGUE)
-                            ) item("collection-title") {
-                                Body {
-                                    when (state.route.kind) {
-                                        ArchiveScreenKind.HOME, ArchiveScreenKind.CATALOGUE -> Section(stringResource(R.string.archive_stations))
-                                        else -> state.detail?.let {
-                                            if (it.key.kind == EntryKind.STATION) {
-                                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(13.dp)) {
-                                                    ArchiveEntryArtwork(it, Modifier.widthIn(max = 90.dp).weight(.30f).testTag("archive-station-art"))
-                                                    Column(Modifier.weight(.70f)) {
-                                                        Section(it.entry.title)
-                                                        it.station?.let { x -> Text(x, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                                                    }
-                                                }
-                                            } else {
-                                                ArchiveCoverRow(gap = 13.dp, artwork = { modifier ->
-                                                    ArchiveEntryArtwork(it, modifier.testTag("archive-programme-art"))
-                                                }) {
-                                                    Section(it.entry.title)
-                                                    it.station?.let { x -> Text(x, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                                                }
+                            when (state.route.kind) {
+                                ArchiveScreenKind.HOME, ArchiveScreenKind.CATALOGUE -> item("collection-title") {
+                                    Body { Section(stringResource(R.string.archive_stations)) }
+                                }
+                                ArchiveScreenKind.STATION -> item("station-title") {
+                                    Body {
+                                        state.detail?.let { row ->
+                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(13.dp)) {
+                                                ArchiveEntryArtwork(row, Modifier.widthIn(max = 90.dp).weight(.30f).testTag("archive-station-art"))
+                                                Column(Modifier.weight(.70f)) { Section(row.entry.title) }
                                             }
                                         }
-                                    }
-                                    if (state.route != ArchiveRoute.Home) LibraryError(state, model)
-                                    state.favourite?.let { favourite ->
-                                        TextButton(onClick = model::toggleFavourite, modifier = Modifier.heightIn(min = 48.dp)) {
-                                            Text(stringResource(if (favourite) R.string.library_remove_favourite else R.string.library_add_favourite))
-                                        }
-                                    }
-                                    state.programmeImport?.let { imported ->
-                                        Text(stringResource(R.string.archive_programme_episode_count, imported.indexedEpisodes))
-                                        imported.status.inventory?.let { inventory ->
-                                            Text(stringResource(R.string.archive_programme_references, inventory.references))
-                                            inventory.reportedArticles?.let { total ->
-                                                Text(stringResource(R.string.archive_programme_pages, inventory.observedPages,
-                                                    inventory.expectedPages, total))
-                                            }
-                                            if (inventory.pending > 0 || inventory.gaps > 0)
-                                                Text(stringResource(R.string.archive_pending_pages, inventory.pending, inventory.gaps))
-                                            if (inventory.missing > 0 || inventory.unsupported > 0)
-                                                Text(stringResource(R.string.archive_missing_media, inventory.missing, inventory.unsupported))
-                                        }
-                                        if (imported.complete) {
-                                            Text(
-                                                stringResource(R.string.archive_programme_import_complete),
-                                                Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                                            )
-                                            Text(stringResource(R.string.archive_programme_import_scope))
-                                        } else if (!state.importError) SourceError(imported.status)
-                                    }
-                                    if (state.route == state.activeImportRoute && state.importError) {
-                                        SourceError(state.importStatus)
-                                        Text(stringResource(R.string.archive_import_partial_failed), color = MaterialTheme.colorScheme.error)
-                                    }
-                                    state.programmeImport?.let { info ->
-                                        FilledTonalButton(
-                                            model::continueImport,
-                                            Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("programme-fetch"),
-                                            enabled = state.work != ArchiveWork.IMPORT && !selectedProgress,
-                                        ) {
-                                            Text(stringResource(when {
-                                                info.complete -> R.string.archive_refresh_programme
-                                                info.status.committedPages == 0L -> R.string.archive_fetch_programme
-                                                else -> R.string.archive_continue_programme
-                                            }))
-                                        }
+                                        LibraryError(state, model)
                                     }
                                 }
+                                ArchiveScreenKind.PROGRAMME -> {
+                                    item("programme-hero") {
+                                        Body {
+                                            state.detail?.let { row ->
+                                                ProgrammeDetailHero(row, state, model, playback, player, openPlayer = { fullPlayer = true })
+                                            }
+                                            LibraryError(state, model)
+                                            if (state.detail == null && !state.loading && !state.listError) {
+                                                Text(stringResource(R.string.archive_not_found))
+                                            }
+                                        }
+                                    }
+                                    item("programme-index") {
+                                        Body { ProgrammeIndexDetails(state, model, scopedProgress || selectedProgress) }
+                                    }
+                                    if (state.rows.isNotEmpty()) item("episode-list-heading") {
+                                        Body { Section(stringResource(R.string.archive_episodes)) }
+                                    }
+                                }
+                                else -> Unit
                             }
                             if (state.loading || state.listError) item("loading") { Body { StatusErrors(state, model) } }
                             if (!state.loading && !state.listError && state.rows.isEmpty()) item("empty") {
                                 Body { EmptyList(state) }
                             }
-                            items(state.rows, key = { "${it.key.kind}:${it.key.id.namespace.value}:${it.key.id.sourceKey}" }) { row ->
-                                Body { CatalogueRow(row, model) }
+                            if (state.route.kind == ArchiveScreenKind.STATION) {
+                                programmeGrid(state.rows, model)
+                            } else {
+                                items(state.rows, key = { "${it.key.kind}:${it.key.id.namespace.value}:${it.key.id.sourceKey}" }) { row ->
+                                    Body { CatalogueRow(row, model) }
+                                }
                             }
                             if (state.hasMore || state.offset > 0) item("browse-page") { Body { BrowsePage(state, model) } }
                             if (state.route == ArchiveRoute.Search && state.rows.size == ArchiveBrowserModel.SEARCH_LIMIT) {
@@ -704,6 +719,121 @@ private fun CatalogueRow(row: ArchiveRow, model: ArchiveBrowserModel) {
     }
 }
 
+private fun ArchiveListSlots.programmeGrid(rows: List<ArchiveRow>, model: ArchiveBrowserModel) {
+    rows.chunked(2).forEach { pair ->
+        val anchor = pair.first().key.id
+        item("cover-pair:${anchor.namespace.value}:${anchor.sourceKey}") {
+            Body {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    pair.forEach { row ->
+                        key(row.key.id) { ProgrammeGridTile(row, onOpen = { model.open(row) }, modifier = Modifier.weight(1f)) }
+                    }
+                    if (pair.size == 1) Spacer(Modifier.weight(1f))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProgrammeDetailHero(
+    row: ArchiveRow,
+    state: ArchiveBrowserState,
+    model: ArchiveBrowserModel,
+    playback: ArchivePlayerController?,
+    player: ArchivePlayerState,
+    openPlayer: () -> Unit,
+) {
+    val programme = row.entry as? Programme ?: return
+    val selected = state.programmePlayable?.entry as? Episode
+    val same = selected != null && player.episodeId == selected.id.sourceKey
+    val playing = same && player.playRequested && player.phase != PlayerPhase.ENDED && player.phase != PlayerPhase.ERROR
+    ArchiveDetailHero(
+        title = programme.title,
+        artTitle = programme.title,
+        programme = programme.id,
+        artworkRef = row.artworkRef,
+        stationId = row.stationId,
+        coverTag = "archive-programme-art",
+        subtitle = row.station,
+        description = programme.description,
+        actions = {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                ArchiveHeroPlay(
+                    onClick = {
+                        if (selected != null && playback != null) when {
+                            !same || player.phase == PlayerPhase.ENDED -> { playback.play(selected.id.sourceKey); openPlayer() }
+                            player.phase == PlayerPhase.ERROR -> openPlayer()
+                            else -> playback.toggle()
+                        }
+                    },
+                    playing = playing,
+                    enabled = selected != null && player.connected && playback != null,
+                    modifier = Modifier.testTag("archive-programme-play"),
+                )
+                state.favourite?.let { favourite ->
+                    IconToggleButton(
+                        checked = favourite,
+                        onCheckedChange = { model.toggleFavourite() },
+                        modifier = Modifier.size(48.dp).testTag("archive-programme-favourite"),
+                    ) {
+                        ArchiveGlyph(R.drawable.prp_heart,
+                            if (favourite) R.string.library_remove_favourite else R.string.library_add_favourite,
+                            if (favourite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+        },
+    )
+}
+
+@Composable
+private fun ProgrammeIndexDetails(state: ArchiveBrowserState, model: ArchiveBrowserModel, busy: Boolean) {
+    val info = state.programmeImport ?: return
+    var details by rememberSaveable(state.route.key) { mutableStateOf(false) }
+    if (state.route == state.activeImportRoute && state.importError) {
+        SourceError(state.importStatus)
+        Text(stringResource(R.string.archive_import_partial_failed), color = MaterialTheme.colorScheme.error)
+    } else if (!info.complete) {
+        SourceError(info.status)
+        Text(stringResource(if (busy) R.string.archive_programme_updating else R.string.archive_programme_may_be_partial),
+            Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    } else {
+        Text(stringResource(R.string.archive_programme_import_complete),
+            Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.bodySmall)
+    }
+    TextButton(onClick = { details = !details }, modifier = Modifier.testTag("archive-programme-index-details")) {
+        Text(stringResource(if (details) R.string.archive_programme_hide_index_details else R.string.archive_programme_show_index_details))
+    }
+    if (details) {
+        Text(stringResource(R.string.archive_programme_episode_count, info.indexedEpisodes))
+        info.status.inventory?.let { inventory ->
+            Text(stringResource(R.string.archive_programme_references, inventory.references))
+            inventory.reportedArticles?.let { total ->
+                Text(stringResource(R.string.archive_programme_pages, inventory.observedPages, inventory.expectedPages, total))
+            }
+            if (inventory.pending > 0 || inventory.gaps > 0)
+                Text(stringResource(R.string.archive_pending_pages, inventory.pending, inventory.gaps))
+            if (inventory.missing > 0 || inventory.unsupported > 0)
+                Text(stringResource(R.string.archive_missing_media, inventory.missing, inventory.unsupported))
+        }
+        if (info.complete) Text(stringResource(R.string.archive_programme_import_scope))
+    }
+    if (!busy && (!info.complete || details)) {
+        FilledTonalButton(
+            model::continueImport, Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("programme-fetch"),
+            enabled = state.work != ArchiveWork.IMPORT,
+        ) {
+            Text(stringResource(when {
+                info.complete -> R.string.archive_refresh_programme
+                info.status.committedPages == 0L -> R.string.archive_fetch_programme
+                else -> R.string.archive_continue_programme
+            }))
+        }
+    }
+}
+
 @Composable
 private fun EpisodeDetail(
     row: ArchiveRow,
@@ -713,45 +843,45 @@ private fun EpisodeDetail(
     openPlayer: () -> Unit,
 ) {
     val episode = row.entry as? Episode ?: return
-    Box(Modifier.fillMaxWidth().testTag("archive-episode-cover-area"), contentAlignment = Alignment.Center) {
-        ArchiveArtwork(row.programme ?: episode.title, Modifier.size(LocalArchiveCoverSize.current).testTag("archive-episode-art"), episode.programme, row.artworkRef)
-    }
-    Section(episode.title)
-    history?.let { HistoryMark(it) }
-    row.station?.let { Text(it) }
-    row.programme?.let { Text(it) }
-    Text(episode.broadcastTime?.local?.let(::formatLocal) ?: stringResource(R.string.archive_date_unknown))
-    episode.durationSeconds?.let { Text(stringResource(R.string.archive_duration, formatDuration(it))) }
-    val presenters = episode.presenters
-    if (presenters.isNotEmpty()) Text(stringResource(R.string.archive_presenters, presenters.joinToString(", ")))
-    Text(stringResource(row.mediaLabel()))
-    if (row.hasMp3) {
-        val active = player.episodeId == episode.id.sourceKey
-        Button(
-            onClick = {
-                when {
-                    !active || player.phase == PlayerPhase.ENDED -> {
-                        playback?.play(episode.id.sourceKey)
-                        openPlayer()
-                    }
-                    player.phase == PlayerPhase.ERROR -> openPlayer()
-                    else -> playback?.toggle()
-                }
-            },
-            enabled = player.connected,
-            modifier = Modifier.heightIn(min = 48.dp).testTag("playback-entry"),
-        ) {
-            val label = when {
-                active && player.phase == PlayerPhase.ERROR -> R.string.player_title
-                active && player.playRequested && player.phase != PlayerPhase.ENDED -> R.string.player_pause
-                else -> R.string.archive_play
+    val active = player.episodeId == episode.id.sourceKey
+    val playing = active && player.playRequested && player.phase != PlayerPhase.ENDED && player.phase != PlayerPhase.ERROR
+    val date = episode.broadcastTime?.local?.let(::formatLocal) ?: stringResource(R.string.archive_date_unknown)
+    val duration = episode.durationSeconds?.let { stringResource(R.string.archive_duration, formatDuration(it)) }
+    ArchiveDetailHero(
+        title = episode.title,
+        artTitle = row.programme ?: episode.title,
+        programme = episode.programme,
+        artworkRef = row.artworkRef,
+        fallbackArtworkRef = row.fallbackArtworkRef,
+        stationId = row.stationId,
+        modifier = Modifier.testTag("archive-episode-cover-area"),
+        coverTag = "archive-episode-art",
+        subtitle = listOfNotNull(row.programme, date, duration).joinToString(" · "),
+        description = episode.description,
+        actions = {
+            if (row.hasMp3) {
+                ArchiveHeroPlay(
+                    onClick = {
+                        when {
+                            !active || player.phase == PlayerPhase.ENDED -> { playback?.play(episode.id.sourceKey); openPlayer() }
+                            player.phase == PlayerPhase.ERROR -> openPlayer()
+                            else -> playback?.toggle()
+                        }
+                    },
+                    playing = playing,
+                    enabled = player.connected,
+                    modifier = Modifier.testTag("playback-entry"),
+                    labelRes = R.string.player_title.takeIf { active && player.phase == PlayerPhase.ERROR },
+                )
             }
-            Text(stringResource(label))
-        }
-        if (player.connectionFailed && playback != null) {
-            Text(stringResource(R.string.player_connection_error), color = MaterialTheme.colorScheme.error)
-            TextButton(onClick = playback::connect) { Text(stringResource(R.string.archive_retry)) }
-        }
+        },
+    )
+    history?.let { HistoryMark(it) }
+    if (episode.presenters.isNotEmpty()) Text(stringResource(R.string.archive_presenters, episode.presenters.joinToString(", ")))
+    Text(stringResource(row.mediaLabel()))
+    if (row.hasMp3 && player.connectionFailed && playback != null) {
+        Text(stringResource(R.string.player_connection_error), color = MaterialTheme.colorScheme.error)
+        TextButton(onClick = playback::connect) { Text(stringResource(R.string.archive_retry)) }
     }
 }
 
@@ -806,7 +936,7 @@ private fun EntryKind.label(): Int = when (this) {
 
 private val Polish = Locale.forLanguageTag("pl-PL")
 private val formatter = DateTimeFormatter.ofPattern("d MMM yyyy, HH:mm", Polish)
-private fun formatLocal(date: LocalDateTime): String = date.format(formatter)
+internal fun formatLocal(date: LocalDateTime): String = date.format(formatter)
 private fun formatInstant(instant: Instant): String = formatLocal(LocalDateTime.ofInstant(instant, ZoneId.systemDefault()))
 internal fun formatDuration(seconds: Long): String =
     String.format(Locale.ROOT, "%d:%02d:%02d", seconds / 3600, seconds % 3600 / 60, seconds % 60)

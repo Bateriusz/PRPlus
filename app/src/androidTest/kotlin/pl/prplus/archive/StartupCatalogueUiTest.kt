@@ -1,6 +1,7 @@
 package pl.prplus.archive
 
 import android.content.Intent
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -73,7 +74,7 @@ class StartupCatalogueUiTest {
                 awaitText("Zaindeksowane anteny: 1")
                 awaitText("Zaindeksowane audycje: 1")
                 ui.onNodeWithTag("archive-startup").assertIsDisplayed()
-                ui.onNodeWithTag("archive-tab-home").assertDoesNotExist()
+                ui.onNodeWithTag("archive-tab-home").assertIsDisplayed().assertIsSelected()
                 assertTrue(calls.all { request -> request in stations.map { it.path } })
                 saveUiScreenshot("startup-directory-index")
                 showProgress.complete(Unit)
@@ -129,6 +130,28 @@ class StartupCatalogueUiTest {
         }
     }
 
+    @Test fun selectingATabDuringStartupSkipsTheWaitAndCancelsTheDirectoryFetch() {
+        val entered = CompletableDeferred<Unit>()
+        val cancelled = CompletableDeferred<Unit>()
+        val never = CompletableDeferred<Unit>()
+        val source = fixture {
+            entered.complete(Unit)
+            try { never.await() } finally { cancelled.complete(Unit) }
+            error("The tab switch should cancel this fetch")
+        }
+        withActivityFixture(source) { _, audio ->
+            ActivityScenario.launch<MainActivity>(launcher()).use {
+                awaitText("Indeksowanie publicznego katalogu")
+                ui.waitUntil(8_000) { entered.isCompleted }
+                ui.onNodeWithTag("archive-tab-history").performClick()
+                ui.waitUntil(8_000) { cancelled.isCompleted }
+                ui.onNodeWithTag("archive-startup").assertDoesNotExist()
+                ui.onNodeWithTag("archive-tab-history").assertIsDisplayed().assertIsSelected()
+                assertTrue(audio.requests.isEmpty())
+            }
+        }
+    }
+
     @Test fun warmOfflineStartupKeepsDurablePagesAndUsesCacheWithExplicitRecovery() {
         val calls = CopyOnWriteArrayList<String>()
         val offline = AtomicBoolean(false)
@@ -147,7 +170,7 @@ class StartupCatalogueUiTest {
             calls.clear()
             offline.set(true)
             ActivityScenario.launch<MainActivity>(launcher()).use { activity ->
-                ui.waitUntil(8_000) { ui.onAllNodesWithTag("archive-tab-home").fetchSemanticsNodes().isNotEmpty() }
+                ui.waitUntil(8_000) { ui.onAllNodesWithTag("archive-settings").fetchSemanticsNodes().isNotEmpty() }
                 assertEquals(listOf(stations.first().path), calls.toList())
                 ui.onNodeWithTag("archive-tab-home").assertIsDisplayed()
                 ui.onNodeWithTag("archive-startup").assertDoesNotExist()
@@ -159,7 +182,7 @@ class StartupCatalogueUiTest {
                 assertTrue(audio.requests.isEmpty())
                 activity.recreate()
                 awaitText("Stan katalogu")
-                ui.onNodeWithTag("archive-tab-home").assertDoesNotExist()
+                ui.onNodeWithTag("archive-tab-home").assertIsDisplayed().assertIsSelected()
                 assertEquals(1,calls.size)
                 offline.set(false)
                 ui.onNodeWithTag("archive-screen").performScrollToNode(hasText("Spróbuj ponownie"))
@@ -182,6 +205,10 @@ class StartupCatalogueUiTest {
         val source = fixture { path -> calls += path; markup(path) }
         withActivityFixture(source) { _, audio ->
             ActivityScenario.launch<MainActivity>(share()).use { activity ->
+                awaitText("Sprawdź link przed dodaniem")
+                ui.onNodeWithTag("archive-tab-home").assertIsDisplayed().assertIsSelected()
+                ui.onNodeWithTag("archive-tab-history").performClick().assertIsSelected()
+                ui.onNodeWithTag("archive-tab-home").performClick()
                 awaitText("Sprawdź link przed dodaniem")
                 ui.onNodeWithTag("archive-startup").assertDoesNotExist()
                 activity.recreate()
@@ -254,7 +281,7 @@ class StartupCatalogueUiTest {
             val source = fixture { path -> calls += path; throw PublicCatalogueRejection(reason, retry) }
             withActivityFixture(source) { _, audio ->
                 ActivityScenario.launch<MainActivity>(launcher()).use {
-                    ui.waitUntil(8_000) { ui.onAllNodesWithTag("archive-tab-home").fetchSemanticsNodes().isNotEmpty() }
+                    ui.waitUntil(8_000) { ui.onAllNodesWithTag("archive-settings").fetchSemanticsNodes().isNotEmpty() }
                     ui.onNodeWithTag("archive-startup").assertDoesNotExist()
                     ui.onNodeWithTag("archive-recover-index").assertDoesNotExist()
                     openCatalogueStatus()

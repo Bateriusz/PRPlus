@@ -48,6 +48,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import pl.prplus.archive.MainActivity
 import pl.prplus.archive.R
+import pl.prplus.archive.catalog.BroadcastTime
 import pl.prplus.archive.catalog.ArchiveId
 import pl.prplus.archive.catalog.ArchiveMedia
 import pl.prplus.archive.catalog.ArchiveReply
@@ -62,6 +63,7 @@ import pl.prplus.archive.catalog.Station
 import pl.prplus.archive.UiDisplayGeometry
 import pl.prplus.archive.saveUiScreenshot
 import pl.prplus.archive.library.PersonalLibraries
+import java.time.LocalDateTime
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutionException
@@ -112,8 +114,9 @@ class PlaybackServiceUiTest {
                         eventually { onMain { controller.isPlaying && controller.currentPosition > 350 } }
                         compose.onNodeWithText("Odtwarzacz").assertIsDisplayed()
                         compose.onNodeWithText("Sygnał testowy PRPlus").assertIsDisplayed()
-                        compose.onNodeWithText("Źródło nie udostępnia przewijania tego nagrania.").assertIsDisplayed()
+                        compose.onNodeWithText("Źródło nie udostępnia przewijania tego nagrania.").performScrollTo().assertIsDisplayed()
                         compose.onNodeWithTag("archive-player-seek").assertDoesNotExist()
+                        compose.onNodeWithTag("archive-full-art").performScrollTo()
                         saveUiScreenshot("player")
                     }
                     compose.onNodeWithTag("archive-back").performClick()
@@ -386,12 +389,65 @@ class PlaybackServiceUiTest {
         compose.onNodeWithTag(tag).performClick()
     }
 
-    private fun seed(context: Context, db: String) {
+    @Test
+    fun fullPlayerUsesTheEpisodeHeroAndSelectedMetadataWithoutAutoplayOnNavigation() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val db = "episode-hero-${UUID.randomUUID()}.db"
+        val owner = PlaybackFixtureOwner(context)
+        val description = "Opis przygotowany wyłącznie do testu odtwarzacza."
+        LoopbackMp3().use { audio ->
+            seed(context, db, description)
+            owner.install(LocalPlaybackFixture.Configuration(audio.source, db))
+            try {
+                ActivityScenario.launch(MainActivity::class.java).use {
+                    clickRow("fixture-station")
+                    clickRow("fixture-programme")
+                    clickRow("fixture-episode")
+                    val detailArt = compose.onNodeWithTag("archive-episode-art", useUnmergedTree = true)
+                        .performScrollTo().assertIsDisplayed().fetchSemanticsNode().size
+                    assertTrue(audio.requests.isEmpty())
+                    withPlaybackFixtureController(context) { control ->
+                        compose.onNodeWithTag("playback-entry").performScrollTo().performClick()
+                        eventually { onMain { control.isPlaying } }
+                        // Pause via the visible UI. Subsequent reading/navigation must not resume playback.
+                        compose.onNodeWithTag("archive-player-toggle").performScrollTo().performClick()
+                        eventually { onMain { !control.playWhenReady } }
+                        val selected = onMain { checkNotNull(control.currentMediaItem).mediaMetadata }
+                        assertEquals(description, selected.description.toString())
+                        assertEquals("fixture-station", selected.extras?.getString(STATION_ID_KEY))
+                        assertEquals("2026-01-03T18:30", selected.extras?.getString(BROADCAST_LOCAL_KEY))
+                        assertEquals(944L, selected.extras?.getLong(LISTED_DURATION_KEY))
+
+                        val art = compose.onNodeWithTag("archive-full-art", useUnmergedTree = true)
+                            .performScrollTo().assertIsDisplayed().fetchSemanticsNode()
+                        val screen = compose.onNodeWithTag("archive-full-player").fetchSemanticsNode().boundsInRoot
+                        assertEquals(detailArt, art.size)
+                        assertEquals(art.size.width, art.size.height)
+                        assertEquals(screen.center.x, art.boundsInRoot.center.x, 2f)
+                        compose.onNodeWithText("Testowa audycja", substring = true).performScrollTo().assertIsDisplayed()
+                        compose.onNodeWithText("18:30", substring = true).performScrollTo().assertIsDisplayed()
+                        compose.onNodeWithText("0:15:44", substring = true).performScrollTo().assertIsDisplayed()
+                        compose.onNodeWithText(description).performScrollTo().assertIsDisplayed()
+                        compose.onNodeWithTag("archive-full-time").performScrollTo().assertIsDisplayed()
+                        compose.onNodeWithTag("archive-back").performClick()
+                        compose.onNodeWithTag("archive-mini-open").performClick()
+                        compose.onNodeWithTag("archive-full-art").performScrollTo().assertIsDisplayed()
+                        assertFalse(onMain { control.playWhenReady })
+                        assertEquals("fixture-episode", onMain { control.currentMediaItem?.mediaId })
+                    }
+                }
+            } finally { owner.closeAndDelete(db) }
+        }
+    }
+
+    private fun seed(context: Context, db: String, description: String? = null) {
         val namespace = PublicRadioArchive.NAMESPACE
         val station = Station(ArchiveId(namespace, "fixture-station"), "Testowa antena")
         val programme = Programme(ArchiveId(namespace, "fixture-programme"), station.id, "Testowa audycja")
         val episode = Episode(
             ArchiveId(namespace, "fixture-episode"), programme.id, "Sygnał testowy PRPlus",
+            broadcastTime = description?.let { BroadcastTime.Local(LocalDateTime.parse("2026-01-03T18:30")) },
+            durationSeconds = description?.let { 944L }, description = description,
             media = ArchiveMedia.Reference("mp3:${LoopbackMp3.ID}"),
         )
         val source = object : ArchiveSource {
