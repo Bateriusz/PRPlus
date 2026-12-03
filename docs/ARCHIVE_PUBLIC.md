@@ -97,8 +97,14 @@ file server response is not permission to use third-party content.
   to the exact station/programme/page requested, and reconciles rows against
   the programme's declared count using the observed ten-row page size. It
   retains broadcaster-provided IDs, titles and time offsets when given; dates
-  without offsets stay local, missing fields are unknown. It does not copy
-  editorial descriptions, artwork files or media. Episode identity is scoped
+  without offsets stay local, missing fields are unknown. PRP-15 additionally
+  retains an optional bounded plain-text description or lead only from
+  an already-admitted record bound to the exact programme or episode; it
+  does not take generic page marketing text, invent missing descriptions,
+  or add requests to collect them. SQLite v9 adds a nullable local column
+  without discarding earlier metadata or episode indices. Identified
+  artwork references may be resolved by the bounded application image
+  cache, not bundled or rehosted. Indexing does not fetch media. Episode identity is scoped
   to station, programme category and article ID. Titles/paths, timestamps
   and shared MP3 locators never merge different episodes.
 - Public MP3 references are only opaque IDs from the exact published

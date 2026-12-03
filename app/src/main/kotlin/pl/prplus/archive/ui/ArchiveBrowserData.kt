@@ -12,6 +12,7 @@ import pl.prplus.archive.catalog.Episode
 import pl.prplus.archive.catalog.IndexStatus
 import pl.prplus.archive.catalog.Programme
 import pl.prplus.archive.catalog.PublicCatalogueLink
+import pl.prplus.archive.catalog.PublicArtwork
 import pl.prplus.archive.catalog.PublicRadioArchive
 import pl.prplus.archive.playback.openAppArchive
 import java.io.Closeable
@@ -23,6 +24,9 @@ internal data class ArchiveRow(
     val hasMp3: Boolean = false,
     val canCheckDetail: Boolean = false,
     val artworkRef: String? = null,
+    val stationId: ArchiveId? = (entry as? Programme)?.station,
+    val fallbackArtworkRef: String? = null,
+    val sharedProgrammeArtwork: Boolean = false,
 ) {
     val key get() = entry.key
     val artworkProgramme: ArchiveId? get() = when (val value = entry) {
@@ -73,8 +77,12 @@ internal class LocalArchiveBrowserData(
 
     override suspend fun status(): IndexStatus = public.catalogueStatus(repository)
 
-    override suspend fun rows(kind: EntryKind, parent: EntryKey?, limit: Int, offset: Int): List<ArchiveRow> =
-        decorate(repository.entries(namespace, kind, parent, limit, offset))
+    override suspend fun rows(kind: EntryKind, parent: EntryKey?, limit: Int, offset: Int): List<ArchiveRow> {
+        val rows = decorate(repository.entries(namespace, kind, parent, limit, offset))
+        if (kind != EntryKind.PROGRAMME || parent?.kind != EntryKind.STATION) return rows
+        val shared = repository.sharedProgrammeArtwork(namespace, rows.map(ArchiveRow::artworkRef))
+        return rows.map { row -> row.copy(sharedProgrammeArtwork = PublicArtwork.identity(row.artworkRef)?.let(shared::contains) == true) }
+    }
 
     override suspend fun row(key: EntryKey): ArchiveRow? =
         decorate(listOfNotNull(repository.entry(key))).singleOrNull()
@@ -132,15 +140,18 @@ internal class LocalArchiveBrowserData(
             val programme = (it as? Episode)?.let { episode ->
                 entry(EntryKey(EntryKind.PROGRAMME, episode.programme)) as? Programme
             }
-            val station = (programme ?: it as? Programme)?.station?.let { id ->
-                entry(EntryKey(EntryKind.STATION, id))?.title
-            }
+            val stationId = (programme ?: it as? Programme)?.station
+            val station = stationId?.let { id -> entry(EntryKey(EntryKind.STATION, id))?.title }
             val detailPath = it.provenance?.catalogueRef?.takeIf { ref -> it is Episode && ref.startsWith('/') }
             val link = detailPath?.let { path -> public.previewLink("https://www.polskieradio.pl$path") }
             val confirmedDetail = it is Episode && link?.episodePath != null && link.programme.programmeId(link.station) == it.programme
             val parentProgramme = programme ?: it as? Programme
-            val artwork = parentProgramme?.takeIf { p -> p.id.namespace == PublicRadioArchive.NAMESPACE }?.provenance?.artworkRef
-            ArchiveRow(it, station, programme?.title, it is Episode && PublicRadioArchive.resolveMp3(it) != null, confirmedDetail, artwork)
+            val inherited = parentProgramme?.takeIf { p -> p.id.namespace == PublicRadioArchive.NAMESPACE }
+                ?.provenance?.artworkRef?.takeIf { ref -> PublicArtwork.url(ref) != null }
+            val specific = (it as? Episode)?.takeIf { episode -> episode.id.namespace == PublicRadioArchive.NAMESPACE }
+                ?.provenance?.artworkRef?.takeIf { ref -> PublicArtwork.url(ref) != null }
+            ArchiveRow(it, station, programme?.title, it is Episode && PublicRadioArchive.resolveMp3(it) != null,
+                confirmedDetail, specific ?: inherited, stationId, inherited.takeIf { specific != null && specific != inherited })
         }
     }
 

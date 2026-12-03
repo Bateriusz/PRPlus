@@ -16,6 +16,14 @@
     <string name="archive_programme_episode_count">Zapisane odcinki tej audycji: %1$d</string>
     <string name="archive_programme_import_complete">Pobrano wszystkie strony tej audycji.</string>
     <string name="archive_programme_import_scope">Cały zapisany katalog nadal może być niepełny.</string>
+    <string name="archive_programme_updating">Uzupełnianie listy odcinków…</string>
+    <string name="archive_programme_may_be_partial">Lista odcinków może być niepełna.</string>
+    <string name="archive_programme_show_index_details">Szczegóły listy odcinków</string>
+    <string name="archive_programme_hide_index_details">Ukryj szczegóły listy odcinków</string>
+    <string name="archive_description_more">Rozwiń opis</string>
+    <string name="archive_description_less">Zwiń opis</string>
+    <string name="archive_description_expanded">Opis rozwinięty</string>
+    <string name="archive_description_collapsed">Opis zwinięty</string>
     <string name="archive_episode">Odcinek</string>
     <string name="archive_programme">Audycja</string>
     <string name="archive_station">Antena</string>

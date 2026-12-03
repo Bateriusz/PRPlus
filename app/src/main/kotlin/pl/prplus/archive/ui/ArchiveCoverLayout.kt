@@ -17,18 +17,22 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 // Preserve the original carousel's visible cover (outer tile minus 2 x 8 dp).
-// All regular covers use this size from the same inset-adjusted viewport.
+// Compact shelf/row covers use this size from the same inset-adjusted viewport.
 // The second cap only affects exceptionally narrow multi-window layouts.
 internal fun archiveCoverSize(viewport: Dp): Dp =
     ((viewport * .43f).coerceIn(118.dp, 180.dp) - 16.dp)
         .coerceAtMost((viewport - 72.dp).coerceAtLeast(24.dp))
 
 internal val LocalArchiveCoverSize = staticCompositionLocalOf { 148.dp }
+internal val LocalArchiveHeroSize = staticCompositionLocalOf { 245.dp }
 
 @Composable
 internal fun ArchiveCoverViewport(content: @Composable () -> Unit) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        CompositionLocalProvider(LocalArchiveCoverSize provides archiveCoverSize(maxWidth)) {
+        CompositionLocalProvider(
+            LocalArchiveCoverSize provides archiveCoverSize(maxWidth),
+            LocalArchiveHeroSize provides archiveHeroSize((maxWidth - 40.dp).coerceAtLeast(1.dp)),
+        ) {
             content()
         }
     }

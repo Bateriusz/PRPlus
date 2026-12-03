@@ -315,7 +315,8 @@ class ArchiveBrowserUiTest {
             ui.runOnIdle { session.discover() }
             ui.waitUntil(8_000) { firstPageInFlight.isCompleted }
             ui.runOnIdle { session.open(ArchiveRow(base.knownProgramme)) }
-            ui.waitUntil(8_000) { session.state.value.programmeImport != null }
+            ui.waitUntil(8_000) { session.state.value.programmeImport?.complete == false }
+            awaitContent()
             // The programme action has no confirmation form, even while ordinary
             // discovery is in flight. The next request must be the selected programme.
             ui.onNodeWithTag("archive-screen").performScrollToNode(hasTestTag("programme-fetch"))
@@ -325,6 +326,10 @@ class ArchiveBrowserUiTest {
             ui.onNodeWithTag("archive-screen").performScrollToIndex(0)
             ui.onNodeWithTag("archive-import-progress").assertDoesNotExist()
             ui.onNodeWithText("Zatrzymaj").assertDoesNotExist()
+            ui.waitUntil(8_000) { session.state.value.programmeImport?.complete == true }
+            ui.onNodeWithTag("archive-screen").performScrollToNode(hasTestTag("archive-programme-index-details"))
+            ui.onNodeWithTag("programme-fetch").assertDoesNotExist()
+            ui.onNodeWithTag("archive-programme-index-details").performClick()
             ui.onNodeWithTag("archive-screen").performScrollToNode(hasTestTag("programme-fetch"))
             ui.onNodeWithTag("programme-fetch").assertIsEnabled()
             ui.runOnIdle {
@@ -355,7 +360,10 @@ class ArchiveBrowserUiTest {
         var selected = 0
         val data = object : ArchiveBrowserData by base {
             override suspend fun programmeImport(programme: ArchiveRow) =
-                ProgrammeImportInfo(Fixture.PROGRAMME_LINK, base.status(), 0)
+                ProgrammeImportInfo(Fixture.PROGRAMME_LINK, base.status().copy(
+                    committedPages = 0,
+                    failure = SourceFailure.INVALID_METADATA.takeIf { selected > 0 },
+                ), 0)
             override suspend fun refresh(restart: Boolean): IndexStatus {
                 val page = global++
                 globalStarted[page].complete(Unit)
@@ -378,7 +386,8 @@ class ArchiveBrowserUiTest {
                 ui.onNodeWithTag("archive-screen").performScrollToNode(hasTestTag("programme-fetch"))
                 ui.onNodeWithTag("programme-fetch").assertIsEnabled().performClick()
             }
-            ui.waitUntil(8_000) { session.state.value.programmeImport != null }
+            ui.waitUntil(8_000) { session.state.value.programmeImport?.complete == false }
+            awaitContent()
             fetch()
             globalRelease[0].complete(Unit)
             ui.waitUntil(8_000) { globalStarted[1].isCompleted }
@@ -509,10 +518,14 @@ class ArchiveBrowserUiTest {
         clickRow("fourth")
         awaitContent()
         val list = ui.onNodeWithTag("archive-screen")
-        list.performScrollToIndex(20)
+        val anchorTag = "row:filler5"
+        val anchor = ui.onNodeWithTag(anchorTag)
         fun scrollPosition() = list.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].value()
+        val initial = scrollPosition()
+        list.performScrollToNode(hasTestTag(anchorTag))
         val previous = scrollPosition()
-        assertTrue("Fixture must reach a deep item before navigation", previous > 12f)
+        val top = anchor.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top
+        assertTrue("Fixture must scroll to a deep programme before navigation", previous > initial + 5f)
         ui.onNodeWithTag("archive-tab-home").performClick()
         awaitContent()
         val gate = CompletableDeferred<Unit>()
@@ -524,6 +537,8 @@ class ArchiveBrowserUiTest {
             gate.complete(Unit)
             awaitContent()
             assertTrue("Expected saved deep offset=$previous; actual=${scrollPosition()}", abs(previous - scrollPosition()) < .5f)
+            assertEquals("The same programme must retain its measured grid position",
+                top, anchor.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top, 2f)
         } finally { gate.complete(Unit) }
     }
 

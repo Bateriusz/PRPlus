@@ -23,6 +23,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.assertIsNotDisplayed
+import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -130,7 +131,7 @@ class ArchiveRedesignUiTest {
                 val editor = NativeEditorProbe(activity)
                 tapChecked(activity, "archive-search")
                 ui.onNodeWithTag("archive-query").assertIsDisplayed()
-                ui.onNodeWithTag("archive-tabs").assertDoesNotExist()
+                assertOneMenu("catalogue")
                 saveUiScreenshot("redesign-search-initial")
                 search("ROCKA KLASYKA WG WIERNIKA")
                 scrollTag("row:wiernik")
@@ -226,10 +227,23 @@ class ArchiveRedesignUiTest {
 
                     tapChecked(activity, "archive-mini-open")
                     ui.onNodeWithTag("archive-full-art").assertIsDisplayed()
-                    ui.onNodeWithTag("archive-player-seek").assertIsDisplayed()
+                    ui.onNodeWithTag("archive-player-seek").performScrollTo().assertIsDisplayed()
                     onMain { control.seekTo(6_200) }
                     eventually { onMain { abs(control.currentPosition - 6_200) < 300 } }
                     saveUiScreenshot("redesign-full-player")
+                    assertOneMenu("home")
+                    ui.onNodeWithTag("archive-mini-player").assertDoesNotExist()
+                    // Changing tab from inside the full player must neither restart
+                    // nor replace this actual, paused Media3 selection/seek position.
+                    val mediaBefore = onMain { control.currentMediaItem?.mediaId }
+                    tapChecked(activity, "archive-tab-history")
+                    assertOneMenu("history")
+                    ui.onNodeWithTag("archive-full-player").assertDoesNotExist()
+                    ui.onNodeWithTag("archive-mini-player").assertIsDisplayed()
+                    assertEquals(mediaBefore, onMain { control.currentMediaItem?.mediaId })
+                    assertTrue(onMain { !control.isPlaying && abs(control.currentPosition - 6_200) < 300 })
+                    tapChecked(activity, "archive-tab-home")
+                    tapChecked(activity, "archive-mini-open")
                     ui.onNodeWithTag("archive-back").performClick()
                     eventually { abs((miniProgress()?.current ?: 0f) - (6_200f / 14_000)) < .04f }
 
@@ -237,9 +251,14 @@ class ArchiveRedesignUiTest {
                     search("Rocka klasyka wg Wiernika")
                     scrollTag("row:wiernik")
                     ui.onNodeWithTag("row:wiernik").performClick()
-                    show(context.getString(R.string.library_add_favourite))
-                    ui.onNodeWithText(context.getString(R.string.library_add_favourite)).performClick()
-                    show(context.getString(R.string.library_remove_favourite))
+                    scrollTag("archive-programme-favourite")
+                    ui.onNodeWithTag("archive-programme-favourite")
+                        .assertContentDescriptionEquals(context.getString(R.string.library_add_favourite)).performClick()
+                    ui.waitUntil(8_000) {
+                        ui.onAllNodesWithTag("archive-programme-favourite").fetchSemanticsNodes().singleOrNull()
+                            ?.config?.getOrNull(SemanticsProperties.ContentDescription) ==
+                            listOf(context.getString(R.string.library_remove_favourite))
+                    }
                     ui.onNodeWithTag("archive-back").performClick()
                     ui.onNodeWithTag("archive-back").performClick()
                     tapChecked(activity, "archive-tab-favourites")
@@ -283,7 +302,7 @@ class ArchiveRedesignUiTest {
                 openFirstArchiveEpisode(activity)
                 eventually { onMain { control.playerError != null } }
                 val unavailable = context.getString(R.string.player_unavailable)
-                ui.onNodeWithText(unavailable).assertIsDisplayed()
+                ui.onNodeWithText(unavailable).performScrollTo().assertIsDisplayed()
                 ui.onNodeWithTag("archive-back").performClick()
                 ui.onNodeWithText(unavailable, useUnmergedTree = true).assertIsDisplayed()
                 ui.onNodeWithTag("archive-mini-toggle").assertContentDescriptionEquals(context.getString(R.string.archive_retry))
@@ -295,16 +314,67 @@ class ArchiveRedesignUiTest {
                     onMain { control.isPlaying && control.currentPosition > 200 && control.duration == C.TIME_UNSET }
                 }
                 val unknown = context.getString(R.string.player_duration_unknown)
-                ui.onNodeWithText(unknown, substring = true, useUnmergedTree = true).assertIsDisplayed()
+                val reportsUnknown = hasText(unknown, substring = true)
+                ui.onNode(hasTestTag("archive-mini-time") and reportsUnknown, useUnmergedTree = true)
+                    .assertIsDisplayed()
+                ui.onNode(hasTestTag("archive-episode-time") and reportsUnknown, useUnmergedTree = true)
+                    .performScrollTo().assertIsDisplayed()
+                ui.onNodeWithTag("archive-episode-seek").assertDoesNotExist()
                 assertNull("Unknown is neither determinate nor buffering", miniProgress())
                 tapChecked(activity, "archive-mini-open")
-                ui.onNodeWithText(unknown, substring = true).assertIsDisplayed()
+                ui.onNode(hasTestTag("archive-full-time") and reportsUnknown).performScrollTo().assertIsDisplayed()
                 ui.onNodeWithTag("archive-player-seek").assertDoesNotExist()
                 ui.onNodeWithText(context.getString(R.string.player_stop)).performScrollTo().performClick()
                 eventually { onMain { control.currentMediaItem == null } }
                 assertEquals(listOf(0L, 0L), server.requests.map { it.second })
                 ui.onNodeWithTag("archive-mini-player").assertDoesNotExist()
             }
+        }
+    }
+
+    @Test
+    fun nestedSearchStationEpisodeAndBackRestoreOneMenuPerTab() = fixture { audio ->
+        ActivityScenario.launch(MainActivity::class.java).use { activity ->
+            assertOneMenu("home")
+            scrollTag("station-chip:trzecia")
+            ui.onNodeWithTag("station-chip:trzecia").performClick()
+            scrollTag("archive-station-art")
+            assertOneMenu("home")
+            tapChecked(activity, "archive-search")
+            search("Rocka klasyka wg Wiernika")
+            scrollTag("row:wiernik")
+            tapChecked(activity, "row:wiernik")
+            assertOneMenu("home")
+            scrollTag("row:audio")
+            tapChecked(activity, "row:audio")
+            scrollTag("playback-entry")
+            assertOneMenu("home")
+            tapChecked(activity, "archive-tab-favourites")
+            assertOneMenu("favourites")
+            activity.recreate()
+            tapChecked(activity, "archive-tab-home")
+            scrollTag("playback-entry")
+            assertOneMenu("home")
+            // The route already present beneath programme/episode is reused: one
+            // Back returns to the station, not a duplicate query or another episode.
+            tapChecked(activity, "archive-search")
+            ui.onNodeWithTag("archive-query").assertIsDisplayed()
+            pressBack()
+            scrollTag("archive-station-art")
+            assertOneMenu("home")
+            tapChecked(activity, "archive-tab-home")
+            ui.onNodeWithTag("archive-settings").assertIsDisplayed()
+            assertOneMenu("home")
+            assertTrue("Navigating never starts an MP3", audio.requests.isEmpty())
+        }
+    }
+
+    private fun assertOneMenu(selected: String) {
+        // onNodeWithTag also rejects duplicate shell containers/tagged controls.
+        ui.onNodeWithTag("archive-tabs").assertIsDisplayed()
+        for (tab in listOf("home", "catalogue", "favourites", "history")) {
+            val node = ui.onNodeWithTag("archive-tab-$tab").assertIsDisplayed()
+            if (tab == selected) node.assertIsSelected() else node.assertIsNotSelected()
         }
     }
 
@@ -357,7 +427,7 @@ class ArchiveRedesignUiTest {
                 tapChecked(activity, "archive-mini-toggle")
                 tapChecked(activity, "archive-search")
                 ui.onNodeWithTag("archive-query").assertIsDisplayed().performClick()
-                ui.onNodeWithTag("archive-tabs").assertDoesNotExist()
+                assertOneMenu("home")
                 awaitIme(activity)
                 tapChecked(activity, "archive-mini-open", checkIme = true)
                 ui.onNodeWithTag("archive-full-player").assertIsDisplayed()

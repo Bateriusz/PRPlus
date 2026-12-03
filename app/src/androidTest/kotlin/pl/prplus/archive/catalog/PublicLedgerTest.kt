@@ -45,6 +45,79 @@ class PublicLedgerTest {
         return document(path,"""{"antenna":"$station","categoryId":$id,"total":$total,"showName":"Programme $id","showEpisodes":[$rows]}""")
     }
 
+    @Test fun descriptionsAndArticleArtworkSurviveSparseObservationsAndProcessReopen() = runBlocking {
+        val name = "prp15-descriptions-${UUID.randomUUID()}.db"
+        val station = PublicStationDirectory("trojka", "Trójka")
+        val programme = path("trojka", 42)
+        val articleImage = "https://static.prsa.pl/00000000-0000-4000-8000-000000000001.file"
+        val cover = "https://static.prsa.pl/00000000-0000-4000-8000-000000000002.file"
+        val parent = EntryKey(EntryKind.PROGRAMME, ArchiveId(PublicRadioArchive.NAMESPACE, "trojka:42"))
+        val child = EntryKey(EntryKind.EPISODE, ArchiveId(PublicRadioArchive.NAMESPACE, "trojka:42:11"))
+        val second = EntryKey(EntryKind.EPISODE, ArchiveId(PublicRadioArchive.NAMESPACE, "trojka:42:12"))
+        var sparse = false
+        val calls = mutableListOf<String>()
+        val source = PublicRadioArchive.withTransport(PublicCatalogueTransport { url, _ ->
+            calls += url
+            when (url) {
+                station.path -> {
+                    val field = if (sparse) "" else ""","description":"Opis audycji.", "image":"$cover""""
+                    document(url, """{"station":"trojka","data":[{"categoryId":42,"name":"Audycja"$field}]}""",
+                        """<a href="$programme">Audycja</a>""")
+                }
+                programme -> {
+                    val field = if (sparse) "" else ""","lead":"<p>Opis <b>odcinka</b>.</p>", "image":"$articleImage""""
+                    document(url, """{"antenna":"trojka","categoryId":42,"showName":"Audycja","total":2,"showEpisodes":[{"articleId":11,"title":"Jeden"$field},{"articleId":12,"title":"Dwa","description":"https://not-allowed.invalid/?token=secret"}]}""")
+                }
+                else -> error("Unrequested metadata URL")
+            }
+        }, listOf(station), clock)
+        try {
+            ArchiveRepository(context, name, clock).use { repo ->
+                suspend fun observe() {
+                    assertNull(repo.synchronize(source, RefreshMode.OBSERVATIONAL, restart = true).failure)
+                }
+                observe()
+                sparse = true
+                observe()
+            }
+            ArchiveRepository(context, name, clock).use { repo ->
+                assertEquals("Opis audycji.", (repo.entry(parent) as Programme).description)
+                val episode = repo.entry(child) as Episode
+                assertEquals("Opis odcinka.", episode.description)
+                assertEquals(PublicArtwork.reference(articleImage), episode.provenance?.artworkRef)
+                val absent = repo.entry(second) as Episode
+                assertNull(absent.description)
+                assertNull(absent.provenance?.artworkRef)
+                assertEquals(PublicArtwork.reference(cover), repo.entry(parent)?.provenance?.artworkRef)
+                assertEquals(listOf(station.path, programme, station.path, programme), calls)
+            }
+        } finally { context.deleteDatabase(name) }
+        Unit
+    }
+
+    @Test fun versionEightMetadataUpgradeAddsNullableTextWithoutDiscardingRows() {
+        val name = "prp15-v8-${UUID.randomUUID()}.db"
+        try {
+            val file = context.getDatabasePath(name)
+            file.parentFile?.mkdirs()
+            // Minimal genuine v8 shape: no description column. No public fetch needed to migrate.
+            SQLiteDatabase.openOrCreateDatabase(file, null).use { old ->
+                old.execSQL("CREATE TABLE archive_entry (source TEXT, kind TEXT, source_id TEXT, title TEXT)")
+                old.execSQL("INSERT INTO archive_entry VALUES ('fixture','PROGRAMME','7','Istniejąca')")
+                old.version = 8
+            }
+            ArchiveDatabase(context, name).use { helper ->
+                val db = helper.readableDatabase
+                assertEquals(9, db.version)
+                db.rawQuery("SELECT title, description FROM archive_entry WHERE source_id='7'", null).use {
+                    assertTrue(it.moveToFirst())
+                    assertEquals("Istniejąca", it.getString(0))
+                    assertTrue(it.isNull(1))
+                }
+            }
+        } finally { context.deleteDatabase(name) }
+    }
+
     @Test fun observationalSyncEnrichesKnownProgrammeTitlesFromTheirFirstPages() = runBlocking {
         val name = "observational-covers-${UUID.randomUUID()}.db"
         val historical = path("trojka", 9101)

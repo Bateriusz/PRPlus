@@ -3,7 +3,10 @@ package pl.prplus.archive.playback
 import android.util.Log
 import androidx.annotation.OptIn
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
@@ -78,8 +81,15 @@ class PersonalLibraryPlaybackUiTest {
         val library = PersonalLibraries.get(context, libraryName)
         ActivityScenario.launch(MainActivity::class.java).use {
             openProgramme()
-            click(context.getString(R.string.library_add_favourite))
-            awaitText(context.getString(R.string.library_remove_favourite))
+            val favourite = hasTestTag("archive-programme-favourite")
+            scrollTo(favourite)
+            compose.onNode(favourite).assertIsOff()
+                .assertContentDescriptionEquals(context.getString(R.string.library_add_favourite)).performClick()
+            val removeFavourite = context.getString(R.string.library_remove_favourite)
+            compose.waitUntil(8_000) {
+                compose.onAllNodes(favourite and hasContentDescription(removeFavourite)).fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.onNode(favourite).assertIsOn().assertContentDescriptionEquals(removeFavourite)
             clickRow(first.id.sourceKey)
             assertTrue("Browsing is not listening", runBlocking { library.history(30, 0).isEmpty() })
             controller { control ->

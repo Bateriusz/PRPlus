@@ -38,7 +38,7 @@ class PublicArtworkTest {
         assertNull(PublicArtwork.unique(images.values.flatten()))
     }
 
-    @Test fun programmeMetadataIsBoundToProgrammeAndNotCopiedToEpisodes() {
+    @Test fun programmeAndArticleImageDeclarationsAreScopedToTheirOwnIdentity() {
         val station = PublicStationDirectory("trojka", "Trójka")
         val path = "/trojka/audycje/programme,7"
         val directory = document(station.path,
@@ -51,7 +51,22 @@ class PublicArtworkTest {
             """<img alt="Programme" src="$image"><img alt="Episode" src="https://static.prsa.pl/$other.file">""")
         val listing = PublicCatalogueHtml.episodes(page, station, programme, 1)
         assertEquals(reference, listing.artworkRef)
-        assertNull(listing.episodes.single().provenance?.artworkRef)
+        assertEquals("pr-art:/$other.file", listing.episodes.single().provenance?.artworkRef)
+    }
+
+    @Test fun squarePreferenceRequiresExplicitMatchingDimensionsAndValidatedUrl() {
+        val path = "/trojka/audycje/programme,7"
+        val station = PublicStationDirectory("trojka", "Trójka")
+        val square = "https://static.prsa.pl/$other.file"
+        fun chosen(dimensions: String, url: String = square): String? {
+            val page = document(path, """{"antenna":"trojka","categoryId":7,"showName":"Programme","total":0,
+                "showEpisodes":[],"image":"$image","cover":{"url":"$url",$dimensions}}""".replace("\n", ""), "")
+            return PublicCatalogueHtml.episodes(page, station, PublicProgrammeLink(7, path), 1).artworkRef
+        }
+        assertEquals("pr-art:/$other.file", chosen(""""width":512,"height":512"""))
+        assertNull(chosen(""""width":512,"height":256""")) // two competing assets, no square proof
+        assertEquals(reference, chosen(""""width":512,"height":512""", "https://foreign.invalid/image"))
+        assertNull(chosen(""""width":0,"height":0"""))
     }
 
     @Test fun observedWiernikFlightShapeSelectsProgrammeImageFromCompletedListing() {

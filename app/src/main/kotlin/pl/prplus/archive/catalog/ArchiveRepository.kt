@@ -55,6 +55,13 @@ class ArchiveRepository(
     internal suspend fun programmeEpisodeCount(programme: ArchiveId): Long =
         withContext(io) { database.programmeEpisodeCount(programme) }
 
+    /** Only bounded, admitted canonical static paths leave UI metadata here. */
+    internal suspend fun sharedProgrammeArtwork(namespace: ArchiveNamespace, references: List<String?>): Set<String> =
+        withContext(io) {
+            require(references.size <= 500)
+            database.sharedProgrammeArtwork(namespace, references.mapNotNull(PublicArtwork::identity).toSet())
+        }
+
     suspend fun entry(key: EntryKey): ArchiveEntry? = withContext(io) { database.entry(key) }
 
     suspend fun entries(
@@ -197,8 +204,10 @@ private fun validate(page: ArchiveReply.Page, state: SyncState) {
         val refs = listOfNotNull(entry.provenance?.catalogueRef, entry.provenance?.artworkRef)
         val metadata = when (entry) {
             is Station -> true
-            is Programme -> entry.station.namespace == namespace && validPresenters(entry.presenters)
+            is Programme -> entry.station.namespace == namespace && validPresenters(entry.presenters) &&
+                (entry.description?.let { validText(it, MAX_DESCRIPTION_LENGTH) } ?: true)
             is Episode -> entry.programme.namespace == namespace && validPresenters(entry.presenters) &&
+                (entry.description?.let { validText(it, MAX_DESCRIPTION_LENGTH) } ?: true) &&
                 (entry.durationSeconds?.let { it >= 0 } ?: true) &&
                 (entry.part?.group?.namespace?.let { it == namespace } ?: true) &&
                 ((entry.media as? ArchiveMedia.Reference)?.locator?.let(::validReference) ?: true)

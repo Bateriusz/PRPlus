@@ -43,6 +43,11 @@ internal data class ArchivePlayerState(
     val connectionFailed: Boolean = false,
     val resumeNotice: ResumeNotice? = null,
     val programmeArtworkRef: String? = null,
+    val episodeArtworkRef: String? = null,
+    val stationId: ArchiveId? = null,
+    val broadcastLocal: String? = null,
+    val listedDurationSeconds: Long? = null,
+    val description: String? = null,
 )
 
 /** Foreground activity control only; the Service owns the player and audio lifetime. */
@@ -181,16 +186,23 @@ internal class ArchivePlayerController(context: Context) {
         val player = controller ?: return
         val playbackError = player.playerError
         val item = player.currentMediaItem
+        val catalogue = item?.mediaMetadata?.extras
         val duration = player.duration.takeIf { it != C.TIME_UNSET && it >= 0 }
         _state.value = ArchivePlayerState(
             connected = true,
             episodeId = item?.mediaId,
             title = player.mediaMetadata.title?.toString().orEmpty(),
             programme = player.mediaMetadata.artist?.toString().orEmpty(),
-            programmeId = item?.mediaMetadata?.extras?.getString(COVER_PROGRAMME_KEY)
+            programmeId = catalogue?.getString(COVER_PROGRAMME_KEY)
                 ?.let { runCatching { ArchiveId(PublicRadioArchive.NAMESPACE, it) }.getOrNull() },
             station = player.mediaMetadata.albumTitle?.toString().orEmpty(),
-            programmeArtworkRef = item?.mediaMetadata?.extras?.getString(COVER_ARTWORK_KEY),
+            stationId = catalogue?.getString(STATION_ID_KEY)
+                ?.let { runCatching { ArchiveId(PublicRadioArchive.NAMESPACE, it) }.getOrNull() },
+            programmeArtworkRef = catalogue?.getString(COVER_ARTWORK_KEY),
+            episodeArtworkRef = catalogue?.getString(EPISODE_ARTWORK_KEY),
+            broadcastLocal = catalogue?.getString(BROADCAST_LOCAL_KEY),
+            listedDurationSeconds = catalogue?.getLong(LISTED_DURATION_KEY, -1L)?.takeIf { it >= 0 },
+            description = item?.mediaMetadata?.description?.toString(),
             positionMs = player.currentPosition.coerceAtLeast(0),
             durationMs = duration,
             canSeek = item != null && duration != null && player.isCurrentMediaItemSeekable &&

@@ -28,13 +28,22 @@ screenshots are not included here; runtime screenshots are for owner comparison.
   route, independent of whether the vertical list has currently laid them out.
 - Search opens from the top bar regardless of station; its rounded input
   uses the Android IME search action. Search, import and settings overlay the
-  current tab. Those overlays hide the tabs and their nested routes keep the
-  same Back destination. Search's native edit menu is scoped to the focused
+  current tab. Tabs stay visible there, on all nested catalogue and personal
+  pages, in Settings and catalogue diagnostics, during startup, and in the
+  full player. Their nested routes keep the same Back destination. Search's native edit menu is scoped to the focused
   editor and closes on IME Search or when leaving the route. With the
   keyboard present, the mini-player stays
   above it. Its body alone opens the full player; a separate circular control
   pauses, plays or retries. Closing the full player returns to the same route
   and does not stop, seek or restart the session.
+- Route audit: Home, station selection/Audycje, station programme catalogue,
+  programme detail, episode detail, Search (empty and results), Ulubione,
+  Historia, link import/share preview, Settings, catalogue status, startup,
+  and the full player all use the same persistent bottom scaffold. A tab
+  change restores that tab's stack without altering the Media3 session;
+  tapping the selected tab again returns to its root. Full-player Back/up
+  closes only the player presentation. System Back otherwise pops the local
+  stack or returns to Home; confirmation dialogs remain modal, not separate routes.
 - One lower shell owns the maximum of the system navigation and keyboard
   insets for both tabs and player. Content receives the measured shell height
   rather than separately adding an inset. The detail player is independently
@@ -68,7 +77,7 @@ start an audio transfer. Only explicit Play for an indexed episode uses its
 existing validated MP3 locator and playback service. The only time source for
 both players is the existing controller's Media3 state. Unknown totals remain
 unknown (not fake zero duration); indeterminate motion requires real buffering.
-Seeking remains in the full player when available, with the same range policy.
+The full player and the active episode detail share the same seek and range policy.
 
 ## Evidence
 
@@ -89,15 +98,42 @@ modes and larger font. Check artifact provenance for the exact tested SHA,
 device log for API and resolution, and the individual JUnit outcome; these
 screenshots do not prove physical-device ergonomics.
 
-## PRP-14 cover geometry
+## PRP-15 catalogue and cover geometry
 
-Regular programme and episode covers share an inset-adjusted viewport token:
-`(viewport * .43).coerceIn(118.dp, 180.dp) - 16.dp` (the original carousel tile
-minus its two 8 dp padding edges). An exceptional narrow-window cap leaves room
-for list padding. The programme header, episode rows/details, regular personal
-and featured cards, shelves and full player use that same frame. Narrow/large-font
-rows stack rather than squeezing the cover and title. Episode detail and full
-player covers are horizontally centred. Published images retain Fit and the
-original fallback/source policy; station marks and the 43 dp mini-player remain
-compact. The published-artwork UI test measures actual reference/row/detail/player
-bounds and captures screenshots; a narrow large-font layout test checks stacking.
+A station's full programme list uses two equally wide, square rounded tiles
+per row on phone viewports. The rows remain lazy and share existing keyed
+vertical restoration and pagination. The source cover fits without stretching
+or crop; an explicitly declared square can win over a non-square variant only
+inside the authenticated matching programme/episode record. Tile semantics
+retain the full Polish title. If no identifying cover is available, that title
+also appears on the tile. This also covers a station-only file or a published
+image path known to be shared by multiple programmes, even across catalogue
+pages and numeric renditions. The upper-right badge uses the existing station
+resolver. A confidently matched copy of that mark already embedded in the
+image actually drawn is not overlaid; discarded or ambiguous images retain
+the separate mark. Source
+bitmaps and stock logo files are neither replicated in the repository nor
+interpreted as proof of affiliation.
+
+Programme, episode and full-player heroes share one inset-adjusted viewport
+token: 78% of available width after the common 40 dp margin, capped at 286 dp.
+They centre the cover and keep Fit. Compact shelves/rows retain the previous
+inset-adjusted PRP-14 token; the mini-player remains compact. A sampled cover
+colour paints a soft fading radial backdrop using the bitmap already loaded
+by the shared cache; there is no second request or repeatedly blurred bitmap.
+The palette's accessible foreground surfaces and a deterministic no-art tint
+remain intact. Long titles wrap; known source descriptions expand only when
+text exceeds the collapsed lines. The heart exposes actual saved state.
+
+Programme play selects the newest stored valid stream by catalogue order,
+even when the currently browsed episode page is older. Existing per-episode
+resume applies in the player. Entering a programme or episode does not autoplay.
+The episode list still opens separate episode details. The active episode shows
+the same Media3 time, progress and eligible seek as the full player; another
+episode does not borrow that timeline. The distinct full-player presentation
+keeps its recovery controls. When an episode's
+own art is unknown or unavailable it uses the programme's source cover.
+
+See [test and evidence provenance](TESTING.md) for deterministic emulator
+screens and the cold/warm cache validation. Owner acceptance on a real
+device remains separate from the hosted Android tests.

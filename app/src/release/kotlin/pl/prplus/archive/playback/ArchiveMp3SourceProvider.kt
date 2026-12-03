@@ -1,7 +1,6 @@
 package pl.prplus.archive.playback
 
 import android.content.Context
-import android.graphics.Bitmap
 import pl.prplus.archive.ui.ProgrammeArtworkLoader
 import androidx.media3.common.Player
 import pl.prplus.archive.catalog.ArchiveId
@@ -20,5 +19,4 @@ internal fun observeFixturePlayer(@Suppress("UNUSED_PARAMETER") player: Player) 
 internal fun appPublicCatalogue() = PublicRadioArchive()
 internal fun startupCatalogueEnabled() = true
 
-internal suspend fun loadAppProgrammeArtwork(reference: String): Bitmap? =
-    ProgrammeArtworkLoader.load(reference)
+internal fun appArtworkCache(context: Context) = ProgrammeArtworkLoader.cache(context)

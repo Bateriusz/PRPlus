@@ -62,6 +62,21 @@ class PublicRecordingTest {
         rows.drop(1).forEachIndexed { i, e -> assertEquals("article:${i + 2}", e.provenance?.catalogueRef) }
     }
 
+    @Test fun detailKeepsExactArticleSummaryAndArtworkSeparateFromProgrammeAndSiteImages() {
+        val path = detail(b)
+        val programmeImage = "https://static.prsa.pl/$a.file"
+        val articleImage = "https://static.prsa.pl/$b.file"
+        val payload = """{"antenna":"dwojka","categoryId":812,"showTitle":"Test","articleId":19,"title":"Fragment",
+            "showImage":"$programmeImage","articleImage":"$articleImage","description":"Tylko ten odcinek."}""".replace("\n", "")
+        val result = PublicCatalogueHtml.episodeDetail(
+            html(path, payload, """<img alt="Test" src="$programmeImage">"""),
+            PublicCatalogueLink(station, programme, path),
+        )
+        assertEquals(PublicArtwork.reference(programmeImage), result.artworkRef)
+        assertEquals(PublicArtwork.reference(articleImage), result.episode.provenance?.artworkRef)
+        assertEquals("Tylko ten odcinek.", result.episode.description)
+    }
+
     @Test fun directDetailBindsThePublishedRecordingAndNeverChoosesAFirstAlternative() {
         val path = detail(b)
         val link = PublicCatalogueLink(station, programme, path)

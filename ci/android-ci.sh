@@ -7,6 +7,7 @@ root=${RUNNER_TEMP:?RUNNER_TEMP is required}/prplus-ci
 mkdir -p "$root"
 phase=setup
 emulator_pid=''
+baseline_dir=''
 gradle=(./gradlew --no-daemon --console=plain)
 serial=emulator-5554
 adb=("${ANDROID_HOME:?ANDROID_HOME is required}/platform-tools/adb" -s "$serial")
@@ -65,6 +66,9 @@ finish() {
         done
         kill -KILL "$emulator_pid" 2>/dev/null
         wait "$emulator_pid" 2>/dev/null
+    fi
+    if [[ -n "$baseline_dir" ]]; then
+        git worktree remove --force "$baseline_dir" >/dev/null 2>&1
     fi
     exit "$rc"
 }
@@ -189,12 +193,8 @@ timeout --kill-after=20s 12m "${gradle[@]}" \
 phase=ui-evidence
 mkdir -p "$root/ui-screenshots"
 missing=0
-for image in home startup-directory-index startup-home-episode-index link-preview programme-complete selected-programme-source player mini-player \
-    redesign-home-active redesign-catalogue redesign-catalogue-restored redesign-search-initial redesign-search-results \
-    redesign-programme redesign-favourites redesign-history redesign-full-player redesign-partial redesign-light \
-    artwork-home artwork-catalogue artwork-mini artwork-full artwork-dread-full artwork-fallback artwork-light station-logo-home \
-    prp14-episode-list prp14-episode-detail prp14-full-player; do
-    output="$root/ui-screenshots/$image.png"
+export_ui_image() {
+    local image="$1" output="$root/ui-screenshots/$1.png"
     if timeout 10s "${adb[@]}" exec-out run-as pl.prplus.archive cat "files/prplus-ui-$image.png" \
         > "$output.part" 2>> "$root/ui-screenshots/export.log" &&
         python3 ci/android-report.py validate-ui-image "$output.part"; then
@@ -202,8 +202,76 @@ for image in home startup-directory-index startup-home-episode-index link-previe
     else
         rm -f -- "$output.part"
         printf 'UI screenshot unavailable or invalid: %s\n' "$image" >> "$root/ui-screenshots/export.log"
-        missing=1
+        return 1
     fi
+}
+for image in home startup-directory-index startup-home-episode-index link-preview programme-complete selected-programme-source player mini-player \
+    redesign-home-active redesign-catalogue redesign-catalogue-restored redesign-search-initial redesign-search-results \
+    redesign-programme redesign-favourites redesign-history redesign-full-player redesign-partial redesign-light \
+    artwork-home artwork-catalogue artwork-mini artwork-full artwork-dread-full artwork-fallback artwork-light station-logo-home \
+    prp14-episode-list prp14-episode-detail prp14-full-player; do
+    export_ui_image "$image" || missing=1
+done
+prp15_scenes=(home trojka czworka programme episode player navigation-cache)
+for scene in "${prp15_scenes[@]}"; do
+    export_ui_image "prp15-after-$scene" || missing=1
 done
 if ((missing)); then exit 1; fi
+
+# Compare with the exact event base on the same disposable emulator. Only two
+# test sources are overlaid on the detached worktree; the old app is unchanged.
+# This additional capture is scoped to the same-repository PRP-15 branch in CI.
+if [[ "${PRP15_CAPTURE_EXACT_BASE:-false}" == true ]]; then
+    phase=prp15-before-checkout
+    test "${GITHUB_EVENT_NAME:-}" = pull_request
+    test "${GITHUB_HEAD_REF:-}" = dot/prp15-archive-design
+    [[ "$PRPLUS_EVENT_BASE" =~ ^[[:xdigit:]]{40}$ ]]
+    test "$(git cat-file -p HEAD | awk '$1 == "parent" && !found++ {print $2}')" = "$PRPLUS_EVENT_BASE"
+    timeout --kill-after=5s 90s git fetch --no-tags --depth=1 origin "$PRPLUS_EVENT_BASE"
+    baseline_dir=$(mktemp -d "$RUNNER_TEMP/prp15-base.XXXXXXXX")
+    git worktree add --detach "$baseline_dir" "$PRPLUS_EVENT_BASE"
+    test "$(git -C "$baseline_dir" rev-parse HEAD)" = "$PRPLUS_EVENT_BASE"
+    test -z "$(git -C "$baseline_dir" status --porcelain)"
+    fixtures=(
+        app/src/androidTest/kotlin/pl/prplus/archive/UiScreenshotEvidence.kt
+        app/src/androidTest/kotlin/pl/prplus/archive/ui/Prp15ScreenshotEvidenceTest.kt
+    )
+    {
+        printf 'baseline_checkout=%s\n' "$(git -C "$baseline_dir" rev-parse HEAD)"
+        printf 'baseline_tree=%s\n' "$(git -C "$baseline_dir" rev-parse 'HEAD^{tree}')"
+        printf 'candidate_checkout=%s\n' "$(git rev-parse HEAD)"
+        printf 'candidate_event_head=%s\n' "$PRPLUS_EVENT_HEAD"
+        printf 'candidate_apk_sha256=%s\n' "$(sha256sum app/build/outputs/apk/debug/app-debug.apk | cut -d ' ' -f 1)"
+        printf 'fixture_sha256:\n'; sha256sum -- "${fixtures[@]}"
+    } | tee "$root/prp15-provenance.txt"
+    for source in "${fixtures[@]}"; do
+        test -d "$baseline_dir/$(dirname "$source")"
+        cp -- "$source" "$baseline_dir/$source"
+    done
+    test -z "$(git -C "$baseline_dir" status --porcelain -- . ':!app/src/androidTest')"
+    phase=prp15-before-instrumentation
+    baseline_rc=0
+    (
+        cd "$baseline_dir"
+        timeout --kill-after=20s 10m "${gradle[@]}" \
+            -Pandroid.injected.androidTest.leaveApksInstalledAfterRun=true \
+            -Pandroid.testInstrumentationRunnerArguments.class=pl.prplus.archive.ui.Prp15ScreenshotEvidenceTest \
+            -Pandroid.testInstrumentationRunnerArguments.prp15Evidence=before \
+            :app:connectedDebugAndroidTest
+    ) 2>&1 | tee "$root/prp15-before-gradle.log" || baseline_rc=$?
+    reports="$baseline_dir/app/build/outputs/androidTest-results/connected/debug"
+    if [[ -d "$reports" ]]; then
+        cp -a -- "$reports" "$root/prp15-before-junit"
+    fi
+    if ((baseline_rc)); then exit "$baseline_rc"; fi
+    baseline_apk="$baseline_dir/app/build/outputs/apk/debug/app-debug.apk"
+    test -s "$baseline_apk"
+    baseline_digest=$(sha256sum "$baseline_apk" | cut -d ' ' -f 1)
+    printf 'baseline_apk_sha256=%s\n' "$baseline_digest" | tee -a "$root/prp15-provenance.txt"
+    phase=prp15-before-evidence
+    for scene in "${prp15_scenes[@]}"; do
+        export_ui_image "prp15-before-$scene" || missing=1
+    done
+    if ((missing)); then exit 1; fi
+fi
 phase=finished

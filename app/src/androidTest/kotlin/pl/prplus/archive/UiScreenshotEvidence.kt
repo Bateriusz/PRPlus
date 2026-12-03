@@ -11,7 +11,9 @@ internal fun saveUiScreenshot(name: String) {
 
 /** Save only the accepted raw compositor frame, not a second screenshot. */
 internal fun saveUiScreenshotIf(name: String, accept: (Bitmap) -> Boolean): Boolean {
-    require(name in setOf(
+    val prp15 = setOf("home", "trojka", "czworka", "programme", "episode", "player", "navigation-cache")
+        .flatMap { scene -> listOf("prp15-before-$scene", "prp15-after-$scene") }
+    require(name in prp15 || name in setOf(
         "home", "startup-directory-index", "startup-home-episode-index", "link-preview", "programme-complete", "selected-programme-source", "player", "mini-player",
         "redesign-home-active", "redesign-catalogue", "redesign-catalogue-restored", "redesign-search-initial", "redesign-search-results",
         "redesign-programme", "redesign-favourites", "redesign-history", "redesign-full-player", "redesign-partial", "redesign-light",

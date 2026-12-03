@@ -17,6 +17,19 @@ import java.time.format.DateTimeParseException
  * new links, clearing data, or pretending an unrecognised page is empty.
  */
 internal object PublicCatalogueHtml {
+    // A publisher summary is plain display text, not HTML, a Flight object reference, a
+    // navigation URL, or an instruction to fetch another document. Ignore unsupported values.
+    private val inlineMarkup = Regex("""</?(?:b|i|em|strong)>""", RegexOption.IGNORE_CASE)
+    private val paragraphMarkup = Regex("""</?p>|<br\s*/?>""", RegexOption.IGNORE_CASE)
+    private val spaces = Regex("""[\s\u00a0]+""")
+    private val unsafeText = Regex("""(?:://|www\.|mailto:|javascript:|data:(?:image|text|application)/|[<>])""", RegexOption.IGNORE_CASE)
+    private fun JsonObject.summary(vararg names: String): String? = names.firstNotNullOfOrNull { name ->
+        val value = text(name)?.takeIf { it.length <= MAX_DESCRIPTION_LENGTH * 2 } ?: return@firstNotNullOfOrNull null
+        val plain = paragraphMarkup.replace(inlineMarkup.replace(value, ""), " ").decodeCardText().replace("&nbsp;", " ")
+            .replace(spaces, " ").trim()
+        plain.takeIf { goodText(it, MAX_DESCRIPTION_LENGTH) && !it.startsWith('$') && !unsafeText.containsMatchIn(it) }
+    }
+
     private val push = Regex("""<script(?:\s[^>]*)?>\s*self\.__next_f\.push\(([\s\S]*?)\)\s*</script>""")
     private val recordId = Regex("[a-f0-9]{1,8}")
     private val anchor = Regex("""<a\b[^>]*?\bhref="([^"]+)"[^>]*>""")
@@ -47,7 +60,7 @@ internal object PublicCatalogueHtml {
             val path = links[category]?.firstOrNull() ?: malformedPublicCatalogue()
             val title = row.requiredText("name")
             val art = programmeArtwork(row) ?: PublicArtwork.unique(images[title].orEmpty().takeIf { titles[title] == 1 }.orEmpty())
-            PublicProgrammeLink(category, path, title, presenters(row), artworkRef = art)
+            PublicProgrammeLink(category, path, title, presenters(row), artworkRef = art, description = row.summary("description"))
         }.associateUniquelyByCategory()
         if (links.keys != programmes.keys) malformedPublicCatalogue()
         val supplemental = station.historicalLinks.map { link ->
@@ -104,7 +117,7 @@ internal object PublicCatalogueHtml {
             entries.map { entry ->
                 val detail = unique[entry.title]?.takeIf { pathTitles[it]?.size == 1 }
                 if (detail == null || entry.media is ArchiveMedia.Reference) entry
-                else entry.copy(provenance = ArchiveProvenance(detail))
+                else entry.copy(provenance = entry.provenance?.copy(catalogueRef = detail))
             }
         }
         val title = listing.requiredText("showName", scoped = true)
@@ -113,7 +126,7 @@ internal object PublicCatalogueHtml {
         // images that happen to have matching alt text.
         val artwork = programmeArtwork(listing)
             ?: PublicArtwork.unique(PublicArtwork.images(html)[title].orEmpty())
-        return PublicEpisodePage(title, total, decorated, artwork)
+        return PublicEpisodePage(title, total, decorated, artwork, listing.summary("showDescription", "description"))
     }
 
     fun episodeDetail(html: String, link: PublicCatalogueLink): PublicEpisodeDetail {
@@ -173,7 +186,8 @@ internal object PublicCatalogueHtml {
             broadcastTime = row.text("date")?.let(::broadcastTime),
             durationSeconds = row.number("duration")?.takeIf { it >= 0 }?.toLong(),
             media = media,
-            provenance = ArchiveProvenance("article:$articleId"),
+            provenance = ArchiveProvenance("article:$articleId", scopedArtwork(row, episodeArtFields)),
+            description = row.summary("description", "lead"),
         )
     }
 
@@ -259,16 +273,32 @@ internal object PublicCatalogueHtml {
     // Only the already identity-bound programme record is inspected; never
     // borrow a random host portrait, episode image or site-wide logo.
     private fun programmeArtwork(row: JsonObject): String? {
-        val fields = listOf("showImage", "showImageUrl", "image", "imageUrl", "cover", "coverUrl",
+        return scopedArtwork(row, programmeArtFields)
+    }
+
+    private val programmeArtFields = listOf("showImage", "showImageUrl", "image", "imageUrl", "cover", "coverUrl",
             "coverImage", "thumbnail", "photo", "picture", "mainImage", "mainImageUrl",
             "imageSrc", "photoUrl", "thumbnailUrl", "pictureUrl")
-        return PublicArtwork.unique(fields.flatMap { field ->
+    private val episodeArtFields = listOf("episodeImage", "articleImage", "image", "imageUrl", "thumbnail")
+
+    private fun scopedArtwork(row: JsonObject, fields: List<String>): String? {
+        val references = mutableListOf<String?>()
+        val square = mutableListOf<String?>()
+        for (field in fields) {
             when (val value = row[field]) {
-                is JsonPrimitive -> listOf(PublicArtwork.reference(value.takeIf { it.isString }?.content))
-                is JsonObject -> listOf("url", "src", "imageUrl").map { PublicArtwork.reference(value.text(it)) }
-                else -> emptyList()
+                is JsonPrimitive -> references += PublicArtwork.reference(value.takeIf { it.isString }?.content)
+                is JsonObject -> {
+                    val refs = listOf("url", "src", "imageUrl").map { PublicArtwork.reference(value.text(it)) }
+                    references += refs
+                    val width = value.number("width")
+                    if (width != null && width > 0 && width == value.number("height")) square += refs
+                }
+                else -> Unit
             }
-        })
+        }
+        // Only declared dimensions of an exact image count; no format-number inference,
+        // guessed rendition URLs, site-wide art, or title matching for an episode.
+        return PublicArtwork.unique(square) ?: PublicArtwork.unique(references)
     }
 
     private fun JsonObject.text(key: String): String? =
@@ -302,7 +332,10 @@ internal object PublicCatalogueHtml {
     }
 }
 
-internal data class PublicEpisodePage(val showName: String, val reportedTotal: Int, val episodes: List<Episode>, val artworkRef: String? = null)
+internal data class PublicEpisodePage(
+    val showName: String, val reportedTotal: Int, val episodes: List<Episode>,
+    val artworkRef: String? = null, val description: String? = null,
+)
 
 
 internal data class PublicEpisodeDetail(val showName: String, val episode: Episode, val artworkRef: String? = null)
