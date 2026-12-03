@@ -314,10 +314,15 @@ class ArchiveRedesignUiTest {
                     onMain { control.isPlaying && control.currentPosition > 200 && control.duration == C.TIME_UNSET }
                 }
                 val unknown = context.getString(R.string.player_duration_unknown)
-                ui.onNodeWithText(unknown, substring = true, useUnmergedTree = true).assertIsDisplayed()
+                val reportsUnknown = hasText(unknown, substring = true)
+                ui.onNode(hasTestTag("archive-mini-time") and reportsUnknown, useUnmergedTree = true)
+                    .assertIsDisplayed()
+                ui.onNode(hasTestTag("archive-episode-time") and reportsUnknown, useUnmergedTree = true)
+                    .performScrollTo().assertIsDisplayed()
+                ui.onNodeWithTag("archive-episode-seek").assertDoesNotExist()
                 assertNull("Unknown is neither determinate nor buffering", miniProgress())
                 tapChecked(activity, "archive-mini-open")
-                ui.onNodeWithText(unknown, substring = true).performScrollTo().assertIsDisplayed()
+                ui.onNode(hasTestTag("archive-full-time") and reportsUnknown).performScrollTo().assertIsDisplayed()
                 ui.onNodeWithTag("archive-player-seek").assertDoesNotExist()
                 ui.onNodeWithText(context.getString(R.string.player_stop)).performScrollTo().performClick()
                 eventually { onMain { control.currentMediaItem == null } }
