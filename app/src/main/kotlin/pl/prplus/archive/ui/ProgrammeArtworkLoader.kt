@@ -6,6 +6,7 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.RectF
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import pl.prplus.archive.catalog.PublicStationBranding
@@ -50,14 +51,17 @@ internal class ProgrammeArtworkCache(
     private val failures = LruCache<String, Long>(256)
     private val stations = Mutex()
     private val programmes = Mutex()
-    private class Pending(val mutex: Mutex = Mutex(), var users: Int = 0)
+    private class Pending(
+        val pixels: Mutex = Mutex(), val refresh: Mutex = Mutex(),
+        var users: Int = 0, var generation: Long = 0,
+    )
     private val pending = mutableMapOf<String, Pending>()
 
-    // Same-source reads/invalidations serialize; an unrelated fresh disk hit must
-    // not queue behind a stalled network miss. Remove each lock after its last waiter.
-    private suspend fun <T> forSource(key: String, action: suspend () -> T): T {
+    // Short pixel transactions are independent of validation. Same-source
+    // waiters may publish retained pixels without triggering another request.
+    private suspend fun <T> forSource(key: String, action: suspend (Pending) -> T): T {
         val slot = synchronized(pending) { pending.getOrPut(key) { Pending() }.also { it.users++ } }
-        return try { slot.mutex.withLock { action() } } finally {
+        return try { action(slot) } finally {
             synchronized(pending) { if (--slot.users == 0) pending.remove(key) }
         }
     }
@@ -70,25 +74,55 @@ internal class ProgrammeArtworkCache(
         return Source(url, brand, key, station != null || (resolve == null && stationFetch == null && PublicStationLogos.isAssetUrl(url)))
     }
 
+    fun admits(reference: String) = source(reference) != null
+
     // Main-thread safe: never reads disk or starts HTTP. A stale, still displayable
     // image can stay on screen while load() performs its independent refresh.
-    fun peek(reference: String): Bitmap? = source(reference)?.let {
-        pictures.get(it.key)?.takeIf { record -> now() < record.policy.staleUntil }?.bitmap
-    }
+    fun peek(reference: String): Bitmap? = source(reference)?.let { retained(pictures.get(it.key)) }
 
-    suspend fun load(reference: String): Bitmap? {
+    /** Publish an offline-eligible retained image before waiting for conditional network I/O.
+     * The final result remains authoritative (a permanent rejection removes the prior image).
+     * The callback runs on the caller's dispatcher and must not suspend. */
+    suspend fun load(reference: String, onRetained: (Bitmap) -> Unit = {}): Bitmap? {
         val src = source(reference) ?: return null
         val key = src.key
         fun ready(record: ArtworkRecord?) = record?.takeIf { now() < it.policy.freshUntil }?.bitmap
-        fun stale(record: ArtworkRecord?) = record?.takeIf { now() < it.policy.staleUntil }?.bitmap
         ready(pictures.get(key))?.let { return it }
-        if (coolingDown(key)) return stale(pictures.get(key))
-        return forSource(key) {
-            val prior = pictures.get(key) ?: disk?.read(key)?.also { pictures.put(key, it) }
-            ready(prior)?.let { return@forSource it }
-            if (coolingDown(key)) return@forSource stale(prior)
-            val networkLane = if (src.stationLane) stations else programmes
-            val result = try { networkLane.withLock {
+        suspend fun readRecord() = pictures.get(key) ?: disk?.read(key)?.also { pictures.put(key, it) }
+        return forSource(key) { slot ->
+            val (seen, generation, cached) = slot.pixels.withLock {
+                val record = readRecord()
+                val hit = ready(record)
+                if (hit == null) retained(record)?.let(onRetained)
+                Triple(record, slot.generation, hit)
+            }
+            if (cached != null) return@forSource cached
+            slot.refresh.withLock {
+                // Another caller may already have refreshed or invalidated this source.
+                val prior = slot.pixels.withLock {
+                    if (slot.generation == generation) pictures.get(key) ?: seen else readRecord()
+                }
+                ready(prior)?.let { return@withLock it }
+                if (coolingDown(key)) return@withLock retained(prior)
+                val result = fetchSource(src, prior)
+                // Once a completed result enters the storage transaction, lifecycle
+                // cancellation must not leave a rejected prior record on disk.
+                withContext(NonCancellable) { applyResult(slot, key, prior, result) }
+            }
+        }
+    }
+
+    private fun retained(record: ArtworkRecord?): Bitmap? {
+        val current = now()
+        return record?.takeIf {
+            current < it.policy.freshUntil || (!it.policy.revalidate && current < it.policy.staleUntil)
+        }?.bitmap
+    }
+
+    private suspend fun fetchSource(src: Source, prior: ArtworkRecord?): ArtworkResult {
+        val networkLane = if (src.stationLane) stations else programmes
+        return try {
+            networkLane.withLock {
                 resolve?.invoke(src.url, src.brand, prior) ?: run {
                     val branded = src.brand?.let {
                         try { stationFetch?.invoke(it) }
@@ -100,9 +134,16 @@ internal class ProgrammeArtworkCache(
                         ArtworkResult.Found(ArtworkRecord(it, ArtworkPolicy.default(now())))
                     } ?: ArtworkResult.Failed(false)
                 }
-            } } catch (cancelled: CancellationException) { throw cancelled }
-              catch (_: IOException) { ArtworkResult.Failed(true) }
-              catch (_: IllegalArgumentException) { ArtworkResult.Failed(false) }
+            }
+        } catch (cancelled: CancellationException) { throw cancelled }
+          catch (_: IOException) { ArtworkResult.Failed(true) }
+          catch (_: IllegalArgumentException) { ArtworkResult.Failed(false) }
+          catch (_: SecurityException) { ArtworkResult.Failed(true) }
+    }
+
+    private suspend fun applyResult(slot: Pending, key: String, prior: ArtworkRecord?, result: ArtworkResult): Bitmap? =
+        slot.pixels.withLock {
+            slot.generation++
             when (result) {
                 is ArtworkResult.Found -> {
                     failures.remove(key)
@@ -119,7 +160,7 @@ internal class ProgrammeArtworkCache(
                 is ArtworkResult.Failed -> {
                     // Negative results never become positive/persistent cache entries.
                     failures.put(key, SystemClock.elapsedRealtime() + 60_000L)
-                    if (result.transient) stale(prior) else {
+                    if (result.transient) retained(prior) else {
                         pictures.remove(key)
                         disk?.remove(key)
                         null
@@ -127,7 +168,6 @@ internal class ProgrammeArtworkCache(
                 }
             }
         }
-    }
 
     private fun coolingDown(key: String): Boolean =
         (failures.get(key) ?: 0L) > SystemClock.elapsedRealtime()
@@ -173,8 +213,8 @@ internal class ArtworkDiskStore(
     suspend fun read(key: String): ArtworkRecord? = withContext(Dispatchers.IO) {
         lock.withLock {
             val f = file(key)
-            if (!f.isFile) return@withLock null
             try {
+                if (!f.isFile) return@withLock null
                 require(f.length() in 1..minOf(maxBytes, 6L * 1024 * 1024))
                 val result = DataInputStream(f.inputStream().buffered()).use { input ->
                     require(input.readInt() == 1)
@@ -188,17 +228,18 @@ internal class ArtworkDiskStore(
                 }
                 f.setLastModified(System.currentTimeMillis())
                 result
-            } catch (_: IOException) { f.delete(); null }
-              catch (_: IllegalArgumentException) { f.delete(); null }
+            } catch (_: IOException) { deleteBestEffort(f); null }
+              catch (_: IllegalArgumentException) { deleteBestEffort(f); null }
+              catch (_: SecurityException) { null }
         }
     }
 
     suspend fun write(key: String, value: ArtworkRecord) = withContext(Dispatchers.IO) {
         lock.withLock {
-            if (!dir.isDirectory && !dir.mkdirs()) return@withLock
             val f = file(key)
             val tmp = File(dir, f.name + ".tmp")
             try {
+                if (!dir.isDirectory && !dir.mkdirs()) return@withLock
                 // Only known cache temporaries are removed. Serialize writes to keep the disk bound.
                 dir.listFiles()?.filter { it.name.endsWith(".art.tmp") }?.forEach { it.delete() }
                 DataOutputStream(tmp.outputStream().buffered()).use {
@@ -210,12 +251,17 @@ internal class ArtworkDiskStore(
                     if (!value.bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) throw IOException("PNG encoding failed")
                 }
                 if (tmp.length() <= maxBytes && tmp.renameTo(f)) trim() else f.delete()
-            } catch (_: IOException) { f.delete() }
-            finally { tmp.delete() }
+            } catch (_: IOException) { deleteBestEffort(f) }
+              catch (_: SecurityException) { /* disk is optional */ }
+            finally { deleteBestEffort(tmp) }
         }
     }
 
-    suspend fun remove(key: String) = withContext(Dispatchers.IO) { lock.withLock { file(key).delete(); Unit } }
+    private fun deleteBestEffort(file: File) {
+        try { file.delete() } catch (_: SecurityException) { /* app cache may be unavailable */ }
+    }
+
+    suspend fun remove(key: String) = withContext(Dispatchers.IO) { lock.withLock { deleteBestEffort(file(key)) } }
 }
 
 internal object ProgrammeArtworkLoader {

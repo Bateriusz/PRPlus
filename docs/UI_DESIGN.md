@@ -106,9 +106,12 @@ vertical restoration and pagination. The source cover fits without stretching
 or crop; an explicitly declared square can win over a non-square variant only
 inside the authenticated matching programme/episode record. Tile semantics
 retain the full Polish title. If no identifying cover is available, that title
-also appears on the tile. The upper-right badge uses the existing station
-resolver. A confidently matched copy of that mark already embedded in a
-corner is not overlaid; ambiguous images retain the separate mark. Source
+also appears on the tile. This also covers a station-only file or a published
+image path known to be shared by multiple programmes, even across catalogue
+pages and numeric renditions. The upper-right badge uses the existing station
+resolver. A confidently matched copy of that mark already embedded in the
+image actually drawn is not overlaid; discarded or ambiguous images retain
+the separate mark. Source
 bitmaps and stock logo files are neither replicated in the repository nor
 interpreted as proof of affiliation.
 

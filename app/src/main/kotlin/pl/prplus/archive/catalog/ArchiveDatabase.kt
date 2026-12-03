@@ -540,6 +540,22 @@ internal class ArchiveDatabase(context: Context, name: String?) :
         arrayOf(programme.namespace.value, programme.sourceKey),
     ).use { rows -> if (rows.moveToFirst()) rows.getLong(0) else 0L }
 
+    internal fun sharedProgrammeArtwork(namespace: ArchiveNamespace, identities: Set<String>): Set<String> {
+        if (identities.isEmpty()) return emptySet()
+        // Prefix length of pr-art: is fixed. Only the last numeric rendition
+        // is ignored; source paths and distinct programme rows stay exact.
+        val query = """
+            SELECT asset FROM (
+                SELECT CASE WHEN instr(substr(artwork_ref, 8), ':') = 0 THEN artwork_ref
+                    ELSE substr(artwork_ref, 1, 6 + instr(substr(artwork_ref, 8), ':')) END AS asset
+                FROM archive_entry WHERE source=? AND kind='PROGRAMME' AND artwork_ref IS NOT NULL
+            ) WHERE asset IN (${identities.joinToString(",") { "?" }}) GROUP BY asset HAVING COUNT(*) > 1
+        """.trimIndent()
+        return readableDatabase.rawQuery(query, (listOf(namespace.value) + identities).toTypedArray()).use { rows ->
+            buildSet { while (rows.moveToNext()) add(rows.getString(0)) }
+        }
+    }
+
     fun entry(key: EntryKey): ArchiveEntry? = readableDatabase.versionedEntry(key)?.second
 
     fun entries(

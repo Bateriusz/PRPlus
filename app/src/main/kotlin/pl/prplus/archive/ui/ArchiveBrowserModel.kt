@@ -103,6 +103,7 @@ internal data class ArchiveBrowserState(
     val startup: StartupCatalogue? = null,
     val startupRecovery: Boolean = false,
     val episodeHandoffPending: Boolean = false,
+    val programmeRearmRevision: Int = 0,
     val discoveryPaused: Boolean = false,
     val progress: Int = 0,
     val importText: String = "",
@@ -242,11 +243,15 @@ internal class ArchiveBrowserModel(
 
     private var programmeAutoAttempt: ArchiveRoute? = null
     private var programmeAutoWork: ArchiveRoute? = null
+    private data class ProgrammeRearm(val route: ArchiveRoute, val request: Job)
+    private var programmeRearm: ProgrammeRearm? = null
 
     /** The ordinary shell is composed; a retained local snapshot is already visible. */
     fun browseUiVisible() {
         val snapshot = _state.value
-        if (!inForeground || snapshot.startup != null || !snapshot.contentReady || snapshot.route == ArchiveRoute.Import) return
+        if (!inForeground || snapshot.startup != null || !snapshot.contentReady ||
+            snapshot.route == ArchiveRoute.Import || programmeRearm != null
+        ) return
 
         val info = snapshot.programmeImport
         if (snapshot.route.kind == ArchiveScreenKind.PROGRAMME && programmeAutoAttempt != snapshot.route &&
@@ -271,9 +276,34 @@ internal class ArchiveBrowserModel(
         inForeground = false
         if (recreating) {
             if (autoEpisodesRunning) autoEpisodesPending = true
-            // The same ViewModel restarts its remaining phase after the new Activity starts.
-            // No duplicate session, and the absolute directory budget does not restart.
+            val snapshot = _state.value
+            val interrupted = workJob
+            val route = programmeAutoWork?.takeIf { route ->
+                interrupted?.isActive == true && route == snapshot.route &&
+                    (snapshot.work == ArchiveWork.IMPORT && snapshot.activeImportRoute == route ||
+                        snapshot.work == ArchiveWork.DISCOVERY && priority?.route == route) &&
+                    !snapshot.discoveryPaused && !snapshot.importError &&
+                    snapshot.importStatus?.failure == null && snapshot.importStatus?.retryNotBefore == null
+            }
+            val rearm = if (route != null && interrupted != null) ProgrammeRearm(route, interrupted) else null
+            if (rearm != null) programmeRearm = rearm
+            // Cancels transports, not durable receipts. The startup directory
+            // budget belongs to the retained model and does not restart.
             clearWork()
+            if (rearm != null) viewModelScope.launch {
+                rearm.request.join()
+                val current = _state.value
+                if (programmeRearm === rearm && current.route == rearm.route) {
+                    programmeRearm = null
+                    if (current.importError || current.importStatus?.retryNotBefore != null) return@launch
+                    programmeAutoAttempt = null
+                    // Don't reuse the old listing decision: a page may have
+                    // committed just before cancellation. Reassess the durable
+                    // checkpoint/failure/backoff when the new snapshot is ready.
+                    _state.update { it.copy(contentReady = false, programmeRearmRevision = it.programmeRearmRevision + 1) }
+                    reload()
+                }
+            }
         } else pauseNetworkWork()
     }
 
@@ -398,6 +428,7 @@ internal class ArchiveBrowserModel(
     fun continueImport() {
         val current = _state.value
         val info = current.programmeImport ?: return
+        programmeRearm = null
         programmeAutoAttempt = current.route
         if (current.work != ArchiveWork.IMPORT && priority?.route != current.route) programmeAutoWork = null
         requestProgrammeEpisodes(current, info)
@@ -416,10 +447,10 @@ internal class ArchiveBrowserModel(
             _state.update { it.copy(activeImportRoute = current.route, importStatus = null, importError = false) }
         } else {
             beginWork(ArchiveWork.IMPORT) {
-                _state.update { it.copy(activeImportRoute = current.route) }
+                _state.update { it.copy(activeImportRoute = current.route, importStatus = null) }
                 while (true) {
                     val status = fetchSelected(selection)
-                    if (status.failure != null || status.checkpoint == null) break
+                    if (status.failure != null || status.retryNotBefore != null || status.checkpoint == null) break
                 }
             }
         }
@@ -650,6 +681,7 @@ internal class ArchiveBrowserModel(
     }
 
     fun pauseNetworkWork() {
+        programmeRearm = null
         val snapshot = _state.value
         if (snapshot.work == null && snapshot.startup == null && !autoEpisodesPending) return
         autoEpisodesPending = false
@@ -718,6 +750,7 @@ internal class ArchiveBrowserModel(
     private fun showRoute() {
         val next = stack.last()
         if (next != _state.value.route) {
+            programmeRearm = null
             programmeAutoAttempt = null
             val source = programmeAutoWork
             programmeAutoWork = null

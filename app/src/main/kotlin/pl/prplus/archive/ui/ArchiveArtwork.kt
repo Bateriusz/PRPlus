@@ -48,7 +48,8 @@ import pl.prplus.archive.catalog.ArchiveId
 @Composable
 internal fun ArchiveEntryArtwork(row: ArchiveRow, modifier: Modifier = Modifier) {
     val station = row.entry as? Station
-    ArchiveArtwork(row.programme ?: row.entry.title, modifier, row.artworkProgramme, row.artworkRef, station?.id)
+    ArchiveArtwork(row.programme ?: row.entry.title, modifier, row.artworkProgramme, row.artworkRef, station?.id,
+        fallbackArtworkRef = row.fallbackArtworkRef)
 }
 
 /** A published image, with the original on-device cover as fallback. */
@@ -67,6 +68,26 @@ internal fun ArchiveArtwork(
 
 internal data class ArtworkState(val bitmap: Bitmap?, val pending: Boolean = false, val sourceRef: String? = null)
 
+/** UI-facing state changes; a hard rejection immediately drops the rejected
+ * primary, even when resolving its programme fallback will itself take time. */
+internal suspend fun resolveArchiveArtwork(
+    cache: ProgrammeArtworkCache, primary: String, secondary: String?, publish: (ArtworkState) -> Unit,
+) {
+    val main = cache.load(primary) { publish(ArtworkState(it, sourceRef = primary)) }
+    if (main != null) {
+        publish(ArtworkState(main, sourceRef = primary))
+        return
+    }
+    if (secondary == null) {
+        publish(ArtworkState(null))
+        return
+    }
+    val known = cache.peek(secondary)
+    publish(ArtworkState(known, pending = known == null, sourceRef = secondary.takeIf { known != null }))
+    val fallback = cache.load(secondary) { publish(ArtworkState(it, sourceRef = secondary)) }
+    publish(ArtworkState(fallback, sourceRef = secondary.takeIf { fallback != null }))
+}
+
 /** The same admitted source and application cache as ArchiveArtwork, also for hero palettes. */
 @Composable
 internal fun rememberArchiveArtworkBitmap(artworkRef: String?, fallbackArtworkRef: String? = null): Bitmap? =
@@ -78,23 +99,22 @@ internal fun rememberArchiveArtworkState(reference: String?, fallback: String? =
     val cache = remember(context) { appArtworkCache(context) }
     val owner = remember(context) { context.artworkLifecycleOwner() }
     val scope = rememberCoroutineScope()
-    val primary = reference ?: fallback
-    val secondary = fallback?.takeUnless { it == primary }
-    var state by remember(cache, primary, secondary) {
+    val primary = (reference ?: fallback)?.takeIf { cache?.admits(it) == true }
+        ?: fallback?.takeIf { cache?.admits(it) == true }
+    val secondary = fallback?.takeIf { it != primary && cache?.admits(it) == true }
+    fun initial(): ArtworkState {
         val main = primary?.let { cache?.peek(it) }
         val cached = main ?: secondary?.let { cache?.peek(it) }
-        mutableStateOf(ArtworkState(cached, primary != null && cache != null && cached == null,
-            if (main != null) primary else secondary?.takeIf { cached != null }))
+        return ArtworkState(cached, primary != null && cached == null,
+            if (main != null) primary else secondary?.takeIf { cached != null })
     }
+    var state by remember(cache, primary, secondary) { mutableStateOf(initial()) }
     DisposableEffect(cache, primary, secondary, owner) {
         var request: Job? = null
         fun start() {
             if (primary != null && cache != null && request?.isActive != true) {
-                request = scope.launch {
-                    val main = cache.load(primary)
-                    val image = main ?: secondary?.let { cache.load(it) }
-                    state = ArtworkState(image, sourceRef = if (main != null) primary else secondary?.takeIf { image != null })
-                }
+                state = initial()
+                request = scope.launch { resolveArchiveArtwork(cache, primary, secondary) { state = it } }
             }
         }
         val observer = LifecycleEventObserver { _, event ->

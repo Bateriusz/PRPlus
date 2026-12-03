@@ -26,6 +26,7 @@ internal data class ArchiveRow(
     val artworkRef: String? = null,
     val stationId: ArchiveId? = (entry as? Programme)?.station,
     val fallbackArtworkRef: String? = null,
+    val sharedProgrammeArtwork: Boolean = false,
 ) {
     val key get() = entry.key
     val artworkProgramme: ArchiveId? get() = when (val value = entry) {
@@ -76,8 +77,12 @@ internal class LocalArchiveBrowserData(
 
     override suspend fun status(): IndexStatus = public.catalogueStatus(repository)
 
-    override suspend fun rows(kind: EntryKind, parent: EntryKey?, limit: Int, offset: Int): List<ArchiveRow> =
-        decorate(repository.entries(namespace, kind, parent, limit, offset))
+    override suspend fun rows(kind: EntryKind, parent: EntryKey?, limit: Int, offset: Int): List<ArchiveRow> {
+        val rows = decorate(repository.entries(namespace, kind, parent, limit, offset))
+        if (kind != EntryKind.PROGRAMME || parent?.kind != EntryKind.STATION) return rows
+        val shared = repository.sharedProgrammeArtwork(namespace, rows.map(ArchiveRow::artworkRef))
+        return rows.map { row -> row.copy(sharedProgrammeArtwork = PublicArtwork.identity(row.artworkRef)?.let(shared::contains) == true) }
+    }
 
     override suspend fun row(key: EntryKey): ArchiveRow? =
         decorate(listOfNotNull(repository.entry(key))).singleOrNull()

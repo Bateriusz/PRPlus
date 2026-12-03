@@ -163,7 +163,10 @@ internal fun ProgrammeGridTile(row: ArchiveRow, onOpen: () -> Unit, modifier: Mo
     val cover = art.bitmap
     val logo = row.stationId?.let(PublicStationLogos::reference)
     val publishedUrl = PublicArtwork.url(row.artworkRef)
-    val usable = cover != null && publishedUrl != null && publishedUrl != logo?.let(PublicStationLogos::url)
+    val stationAsset = logo?.let(PublicStationLogos::url)?.substringBefore('?')
+    val stationOnly = publishedUrl != null && publishedUrl.substringBefore('?') == stationAsset
+    val renderCover = cover.takeUnless { stationOnly }
+    val showTitle = stationOnly || row.sharedProgrammeArtwork || (!art.pending && renderCover == null)
     val tileShape = RoundedCornerShape(18.dp)
     Box(
         modifier.aspectRatio(1f).clip(tileShape).background(MaterialTheme.colorScheme.surfaceContainerHigh)
@@ -173,12 +176,13 @@ internal fun ProgrammeGridTile(row: ArchiveRow, onOpen: () -> Unit, modifier: Mo
     ) {
         // Keep the exact image bounds while checking persisted disk data.
         Box(Modifier.matchParentSize().testTag("archive-row-art")) {
-            if (!art.pending || usable) {
-                ArchiveArtworkFrame(title, Modifier.matchParentSize(), programme = programme, bitmap = cover.takeIf { usable })
+            if (!art.pending || renderCover != null || stationOnly) {
+                ArchiveArtworkFrame(title, Modifier.matchParentSize(), programme = programme, bitmap = renderCover)
             }
         }
-        ArchiveCornerStationMark(row.stationId, art.sourceRef, cover, Modifier.align(Alignment.TopEnd).padding(6.dp), iconSize = 38.dp)
-        if (!usable && !art.pending) {
+        ArchiveCornerStationMark(row.stationId, art.sourceRef.takeIf { renderCover != null }, renderCover,
+            Modifier.align(Alignment.TopEnd).padding(6.dp), iconSize = 38.dp)
+        if (showTitle) {
             // No visible duplicate on source covers associated to the exact
             // programme. Missing or station-only art still identifies its tile.
             Text(

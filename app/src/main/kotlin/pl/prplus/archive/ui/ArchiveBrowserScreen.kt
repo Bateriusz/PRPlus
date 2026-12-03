@@ -132,7 +132,7 @@ internal fun ArchiveBrowserScreen(
     // A fast retry can finish between frames. Observe the receipt as well as the
     // transition; never start a browse-only action from an obscuring presentation.
     LaunchedEffect(startup == null, showingPlayer, state.episodeHandoffPending,
-        state.contentReady, state.work, state.route, state.programmeImport) {
+        state.contentReady, state.work, state.route, state.programmeImport, state.programmeRearmRevision) {
         if (startup == null && !showingPlayer) model.browseUiVisible()
     }
     val focus = LocalFocusManager.current
@@ -307,7 +307,7 @@ internal fun ArchiveBrowserScreen(
                                 stringResource(R.string.library_favourites), "favourites", rails.getValue("favourites"),
                                 state.shelves.favourites.map { personal ->
                                     ShelfTile(personal.id.sourceKey, personal.title, personal.title, personal.linked?.station,
-                                        personal.linked?.artworkProgramme ?: personal.id, personal.linked?.artworkRef) {
+                                        personal.linked?.artworkProgramme ?: personal.id, personal.linked?.artworkRef, personal.linked?.fallbackArtworkRef) {
                                         val row = personal.linked
                                         if (row == null) model.selectTab(ArchiveTab.FAVOURITES) else model.open(row)
                                     }
@@ -497,7 +497,7 @@ internal fun ArchiveBrowserScreen(
 }
 
 private fun ArchiveRow.tile(model: ArchiveBrowserModel, note: String? = null) = ShelfTile(
-    key.id.sourceKey, entry.title, programme ?: entry.title, note, artworkProgramme, artworkRef,
+    key.id.sourceKey, entry.title, programme ?: entry.title, note, artworkProgramme, artworkRef, fallbackArtworkRef,
 ) { model.open(this) }
 
 @Composable
@@ -529,6 +529,7 @@ private fun PersonalCard(row: PersonalRow, model: ArchiveBrowserModel) {
                 ArchiveArtwork(
                     row.linked?.programme ?: row.title, modifier.testTag("archive-personal-art"),
                     row.linked?.artworkProgramme ?: row.id.takeIf { row.history == null }, row.linked?.artworkRef,
+                    fallbackArtworkRef = row.linked?.fallbackArtworkRef,
                 )
             }) {
                 Text(row.linked?.entry?.title ?: row.title, style = MaterialTheme.typography.titleMedium)

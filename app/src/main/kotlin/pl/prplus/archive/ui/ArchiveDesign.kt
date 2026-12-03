@@ -292,7 +292,8 @@ internal fun FeaturedEpisode(
     ) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             ArchiveCoverRow(artwork = { modifier ->
-                ArchiveArtwork(row.programme ?: episode.title, modifier, episode.programme, row.artworkRef)
+                ArchiveArtwork(row.programme ?: episode.title, modifier, episode.programme, row.artworkRef,
+                    fallbackArtworkRef = row.fallbackArtworkRef)
             }) {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(stringResource(if (resumed) R.string.archive_continue_listening else R.string.archive_featured),
@@ -325,6 +326,7 @@ internal fun FeaturedEpisode(
 internal data class ShelfTile(
     val id: String, val title: String, val artTitle: String, val note: String?, val programme: ArchiveId?,
     val artworkRef: String? = null,
+    val fallbackArtworkRef: String? = null,
     val open: () -> Unit,
 )
 
@@ -348,7 +350,8 @@ internal fun ArtworkShelf(title: String, tag: String, scroll: LazyListState, til
                         .clickable(onClick = tile.open, role = Role.Button).testTag("tile:${tile.id}").padding(8.dp),
                     verticalArrangement = Arrangement.spacedBy(5.dp),
                 ) {
-                    ArchiveArtwork(tile.artTitle, Modifier.fillMaxWidth(), tile.programme, tile.artworkRef)
+                    ArchiveArtwork(tile.artTitle, Modifier.fillMaxWidth(), tile.programme, tile.artworkRef,
+                        fallbackArtworkRef = tile.fallbackArtworkRef)
                     Text(tile.title, style = MaterialTheme.typography.titleSmall,
                         maxLines = 2, overflow = TextOverflow.Ellipsis)
                     tile.note?.let { note -> Text(note, style = MaterialTheme.typography.bodySmall,

@@ -56,6 +56,10 @@ internal object PublicArtwork {
             if (format.isEmpty()) "" else "?format=$format"
     }
 
+    /** Canonical path identity across publisher-declared format numbers. */
+    fun identity(reference: String?): String? =
+        tokenPattern.matchEntire(reference.orEmpty())?.groupValues?.get(1)?.let { "pr-art:$it" }
+
     // Different sizes of the same publisher asset are not competing artwork.
     fun unique(references: Iterable<String?>): String? {
         val valid = references.filterNotNull().filter { url(it) != null }.distinct()

@@ -9,6 +9,8 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.withTimeout
 import okhttp3.OkHttpClient
+import okhttp3.mockwebserver.Dispatcher
+import okhttp3.mockwebserver.RecordedRequest
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.tls.HandshakeCertificates
@@ -21,6 +23,8 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import pl.prplus.archive.ui.ArtworkDiskStore
 import pl.prplus.archive.ui.ArtworkHttp
+import pl.prplus.archive.ui.ArtworkState
+import pl.prplus.archive.ui.resolveArchiveArtwork
 import pl.prplus.archive.ui.ProgrammeArtworkCache
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -29,6 +33,7 @@ import java.net.InetAddress
 import java.net.Proxy
 import java.util.UUID
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -52,7 +57,7 @@ class ProgrammeArtworkDiskTest {
         server.start(InetAddress.getByName("127.0.0.1"), 0)
         val endpoint = server.url("/").newBuilder().host("127.0.0.1").build()
         client = OkHttpClient.Builder().proxy(Proxy.NO_PROXY).retryOnConnectionFailure(false)
-            .sslSocketFactory(trust.sslSocketFactory(), trust.trustManager).callTimeout(3, TimeUnit.SECONDS)
+            .sslSocketFactory(trust.sslSocketFactory(), trust.trustManager).callTimeout(12, TimeUnit.SECONDS)
             .addInterceptor { chain ->
                 val req = chain.request()
                 check(req.url.scheme == "https" && req.url.host == "static.prsa.pl")
@@ -175,6 +180,93 @@ class ProgrammeArtworkDiskTest {
         } finally { release.complete(Unit) }
         assertNull(blocked.await())
         assertEquals(1, attempts.get())
+    }
+
+    private class BlockValidation(server: MockWebServer) {
+        val started = CompletableDeferred<String?>()
+        val release = CountDownLatch(1)
+
+        init {
+            server.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse {
+                    started.complete(request.getHeader("If-None-Match"))
+                    check(release.await(10, TimeUnit.SECONDS)) { "Test did not release artwork validation" }
+                    return MockResponse().setResponseCode(404)
+                }
+            }
+        }
+    }
+
+    @Test fun uiPublishesColdRetainedPixelsForConcurrentConsumersBeforeBlockedValidationThenSwitchesToProgramme() = runBlocking {
+        val warm = cold()
+        server.enqueue(picture(Color.RED, "\"old-episode\"", "max-age=1"))
+        server.enqueue(picture(Color.BLUE, "\"programme\"", "max-age=100"))
+        assertNotNull(warm.load(a))
+        assertNotNull(warm.load(b))
+        now += 2_000
+
+        val validation = BlockValidation(server)
+        val restarted = cold()
+        val first = mutableListOf<ArtworkState>()
+        val second = mutableListOf<ArtworkState>()
+        val firstVisible = CompletableDeferred<Unit>()
+        val secondVisible = CompletableDeferred<Unit>()
+        val one = async {
+            resolveArchiveArtwork(restarted, a, b) { first += it; firstVisible.complete(Unit) }
+        }
+        val two = async {
+            resolveArchiveArtwork(restarted, a, b) { second += it; secondVisible.complete(Unit) }
+        }
+        try {
+            withTimeout(5_000) {
+                assertEquals("\"old-episode\"", validation.started.await())
+                firstVisible.await()
+                secondVisible.await()
+                // Neither resolve call has returned, but each real UI state sees the
+                // local file before the origin can choose whether it's still current.
+                assertFalse(one.isCompleted)
+                assertFalse(two.isCompleted)
+                for (updates in listOf(first, second)) {
+                    assertEquals(a, updates.single().sourceRef)
+                    assertEquals(Color.RED, updates.single().bitmap?.getPixel(0, 0))
+                }
+            }
+        } finally { validation.release.countDown() }
+        one.await()
+        two.await()
+        for (updates in listOf(first, second)) {
+            assertTrue(updates.drop(1).none { it.sourceRef == a })
+            assertEquals(b, updates.last().sourceRef)
+            assertEquals(Color.BLUE, updates.last().bitmap?.getPixel(0, 0))
+        }
+        assertNull(restarted.peek(a))
+        assertEquals(3, server.requestCount) // one shared conditional, no fallback request
+        offline.set(true)
+        assertNull(cold().load(a)) // permanent negative cannot resurrect pixels from disk
+    }
+
+    @Test fun uiWithholdsNoCacheMustRevalidateAndPastDeadlinePixelsUntilValidation() = runBlocking {
+        val refs = listOf("$a:100", "$a:200", "$a:300")
+        val warm = cold()
+        for ((ref, directive) in refs.zip(listOf("no-cache", "max-age=1, must-revalidate", "max-age=1"))) {
+            server.enqueue(picture(Color.RED, "\"held\"", directive))
+            assertNotNull(warm.load(ref))
+        }
+        now += 2_000
+        for ((index, ref) in refs.withIndex()) {
+            if (index == refs.lastIndex) now += 8L * 86_400_000
+            val validation = BlockValidation(server)
+            val restarted = cold()
+            val updates = mutableListOf<ArtworkState>()
+            val load = async { resolveArchiveArtwork(restarted, ref, null) { updates += it } }
+            try {
+                assertEquals("\"held\"", withTimeout(5_000) { validation.started.await() })
+                assertTrue("No retained UI state for $ref before validation", updates.isEmpty())
+            } finally { validation.release.countDown() }
+            load.await()
+            assertEquals(ArtworkState(null), updates.single())
+        }
+        assertEquals(6, server.requestCount)
     }
 
     @Test fun noCacheValidatesEvenOnWarmHitAndNeverServesOffline() = runBlocking {
