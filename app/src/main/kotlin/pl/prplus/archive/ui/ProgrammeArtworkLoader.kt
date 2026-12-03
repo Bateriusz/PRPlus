@@ -80,27 +80,36 @@ internal class ProgrammeArtworkCache(
     // image can stay on screen while load() performs its independent refresh.
     fun peek(reference: String): Bitmap? = source(reference)?.let { retained(pictures.get(it.key)) }
 
-    /** Publish an offline-eligible retained image before waiting for conditional network I/O.
-     * The final result remains authoritative (a permanent rejection removes the prior image).
+    /** Resolve RAM or disk only, using the same admission and retained-age rules
+     * as peek/load. In particular, this never enters a network/refresh lane. */
+    suspend fun readRetained(reference: String): Bitmap? {
+        val key = source(reference)?.key ?: return null
+        pictures.get(key)?.let { return retained(it) }
+        return forSource(key) { slot -> slot.pixels.withLock { retained(readRecord(key)) } }
+    }
+
+    private suspend fun readRecord(key: String) = pictures.get(key) ?: disk?.read(key)?.also { pictures.put(key, it) }
+
+    /** Notify the caller before waiting on validation, with eligible prior pixels
+     * or null after a local miss. The final result remains authoritative.
      * The callback runs on the caller's dispatcher and must not suspend. */
-    suspend fun load(reference: String, onRetained: (Bitmap) -> Unit = {}): Bitmap? {
+    suspend fun load(reference: String, beforeRefresh: (Bitmap?) -> Unit = {}): Bitmap? {
         val src = source(reference) ?: return null
         val key = src.key
         fun ready(record: ArtworkRecord?) = record?.takeIf { now() < it.policy.freshUntil }?.bitmap
         ready(pictures.get(key))?.let { return it }
-        suspend fun readRecord() = pictures.get(key) ?: disk?.read(key)?.also { pictures.put(key, it) }
         return forSource(key) { slot ->
             val (seen, generation, cached) = slot.pixels.withLock {
-                val record = readRecord()
+                val record = readRecord(key)
                 val hit = ready(record)
-                if (hit == null) retained(record)?.let(onRetained)
+                if (hit == null) beforeRefresh(retained(record))
                 Triple(record, slot.generation, hit)
             }
             if (cached != null) return@forSource cached
             slot.refresh.withLock {
                 // Another caller may already have refreshed or invalidated this source.
                 val prior = slot.pixels.withLock {
-                    if (slot.generation == generation) pictures.get(key) ?: seen else readRecord()
+                    if (slot.generation == generation) pictures.get(key) ?: seen else readRecord(key)
                 }
                 ready(prior)?.let { return@withLock it }
                 if (coolingDown(key)) return@withLock retained(prior)

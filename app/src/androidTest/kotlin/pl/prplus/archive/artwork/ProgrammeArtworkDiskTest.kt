@@ -182,20 +182,66 @@ class ProgrammeArtworkDiskTest {
         assertEquals(1, attempts.get())
     }
 
-    private class BlockValidation(server: MockWebServer) {
+    private class BlockValidation(
+        server: MockWebServer, private val response: MockResponse = MockResponse().setResponseCode(404),
+    ) {
         val started = CompletableDeferred<String?>()
+        val path = CompletableDeferred<String?>()
         val release = CountDownLatch(1)
 
         init {
             server.dispatcher = object : Dispatcher() {
                 override fun dispatch(request: RecordedRequest): MockResponse {
+                    path.complete(request.path)
                     started.complete(request.getHeader("If-None-Match"))
                     check(release.await(10, TimeUnit.SECONDS)) { "Test did not release artwork validation" }
-                    return MockResponse().setResponseCode(404)
+                    return response
                 }
             }
         }
     }
+
+    @Test fun coldProgrammeDiskFallbackIsVisibleDuringPrimaryRequestAndThenYieldsToEpisode() = runBlocking {
+        assertColdProgrammeStandIn("max-age=60", true)
+    }
+
+    @Test fun coldProgrammeFallbackRequiringValidationDoesNotDisplayOrFetchWhilePrimaryIsPending() = runBlocking {
+        assertColdProgrammeStandIn("no-cache", false)
+    }
+
+    private suspend fun assertColdProgrammeStandIn(programmeControl: String, expectedStandIn: Boolean) =
+        kotlinx.coroutines.coroutineScope {
+            server.enqueue(picture(Color.BLUE, "\"programme\"", programmeControl))
+            requireNotNull(cold().load(b))
+            if (!expectedStandIn) assertNull(cold().readRetained(b))
+            val episodeRequest = BlockValidation(server, picture(Color.RED, "\"episode\""))
+            val restarted = cold()
+            assertNull(restarted.peek(b)) // genuinely cold RAM, programme only on disk
+            val updates = mutableListOf<ArtworkState>()
+            val standIn = CompletableDeferred<ArtworkState>()
+            val binding = async {
+                resolveArchiveArtwork(restarted, a, b) {
+                    updates += it
+                    if (it.sourceRef == b) standIn.complete(it)
+                }
+            }
+            try {
+                withTimeout(5_000) {
+                    assertEquals("/" + a.substringAfterLast("/"), episodeRequest.path.await())
+                    assertNull(episodeRequest.started.await())
+                    if (expectedStandIn) assertEquals(Color.BLUE, standIn.await().bitmap?.getPixel(0, 0))
+                    assertFalse(binding.isCompleted)
+                    assertTrue(updates.none { it.sourceRef == a })
+                    assertEquals(2, attempts.get()) // programme seed + pending episode request
+                }
+            } finally { episodeRequest.release.countDown() }
+
+            binding.await()
+            assertEquals(a, updates.last().sourceRef)
+            assertEquals(Color.RED, updates.last().bitmap?.getPixel(0, 0))
+            assertEquals(expectedStandIn, updates.any { it.sourceRef == b })
+            assertEquals(2, attempts.get()) // no programme revalidation or duplicate fetch
+        }
 
     @Test fun uiPublishesColdRetainedPixelsForConcurrentConsumersBeforeBlockedValidationThenSwitchesToProgramme() = runBlocking {
         val warm = cold()

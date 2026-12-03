@@ -191,31 +191,48 @@ internal fun FullArchivePlayer(state: ArchivePlayerState, playback: ArchivePlaye
             val label = if (it == ResumeNotice.RESTARTED_NO_SEEK) R.string.library_restart_no_seek else R.string.library_restart_changed
             Text(stringResource(label), Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         }
-        if (state.connected && state.phase == PlayerPhase.BUFFERING) LinearProgressIndicator(Modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.primary)
-        val duration = state.durationMs?.takeIf { it > 0 }
-        if (state.canSeek && duration != null) {
-            var slide by remember(state.episodeId, duration) { mutableStateOf<Float?>(null) }
-            val seekLabel = stringResource(R.string.player_seek)
-            Slider(
-                value = slide ?: state.progressFraction() ?: 0f,
-                onValueChange = { slide = it },
-                onValueChangeFinished = {
-                    slide?.let { playback.seek((it * duration).toLong()) }
-                    slide = null
-                },
-                modifier = Modifier.testTag("archive-player-seek").semantics { contentDescription = seekLabel },
-                enabled = state.connected && state.phase != PlayerPhase.ERROR,
-            )
-        } else if (state.connected && state.phase in listOf(PlayerPhase.PLAYING, PlayerPhase.PAUSED, PlayerPhase.ENDED)) {
-            Text(stringResource(R.string.player_non_seekable))
-        }
-        Text(playerPosition(state), Modifier.testTag("archive-full-time"), style = MaterialTheme.typography.labelLarge)
+        ArchivePlaybackProgress(state, playback::seek, seekTag = "archive-player-seek", timeTag = "archive-full-time")
         TextButton(onClick = { playback.stop(); close() }, enabled = state.connected, modifier = Modifier.heightIn(min = 48.dp)) {
             ArchiveGlyph(R.drawable.prp_stop, tint = MaterialTheme.colorScheme.primary)
             Text(stringResource(R.string.player_stop), Modifier.padding(start = 8.dp))
         }
         ArchiveDetailDescription(state.description)
     }
+}
+
+/** Same Media3 position, duration and command on either detail route; never infer seekability from catalogue duration. */
+@Composable
+internal fun ArchivePlaybackProgress(
+    state: ArchivePlayerState,
+    onSeek: (Long) -> Unit,
+    seekTag: String,
+    timeTag: String,
+) {
+    if (state.connected && state.phase == PlayerPhase.BUFFERING) {
+        LinearProgressIndicator(Modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.primary)
+    }
+    val duration = state.durationMs?.takeIf { it > 0 }
+    if (state.connected && state.canSeek && duration != null) {
+        var slide by remember(state.episodeId, duration) { mutableStateOf<Float?>(null) }
+        val seekLabel = stringResource(R.string.player_seek)
+        Slider(
+            value = slide ?: state.progressFraction() ?: 0f,
+            onValueChange = { slide = it },
+            onValueChangeFinished = {
+                slide?.let { onSeek((it.toDouble() * duration).toLong()) }
+                slide = null
+            },
+            modifier = Modifier.fillMaxWidth().testTag(seekTag).semantics { contentDescription = seekLabel },
+            enabled = state.phase != PlayerPhase.ERROR,
+        )
+    } else if (state.connected && state.phase in listOf(PlayerPhase.PLAYING, PlayerPhase.PAUSED, PlayerPhase.ENDED)) {
+        // Non-seekable recordings still have real playback progress when duration is known.
+        state.progressFraction()?.let { progress ->
+            LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
+        }
+        Text(stringResource(R.string.player_non_seekable))
+    }
+    Text(playerPosition(state), Modifier.testTag(timeTag), style = MaterialTheme.typography.labelLarge)
 }
 
 private fun ArchivePlayerState.toggleLabel(): Int = when {

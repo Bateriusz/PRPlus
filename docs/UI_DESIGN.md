@@ -77,7 +77,7 @@ start an audio transfer. Only explicit Play for an indexed episode uses its
 existing validated MP3 locator and playback service. The only time source for
 both players is the existing controller's Media3 state. Unknown totals remain
 unknown (not fake zero duration); indeterminate motion requires real buffering.
-Seeking remains in the full player when available, with the same range policy.
+The full player and the active episode detail share the same seek and range policy.
 
 ## Evidence
 
@@ -128,8 +128,10 @@ text exceeds the collapsed lines. The heart exposes actual saved state.
 Programme play selects the newest stored valid stream by catalogue order,
 even when the currently browsed episode page is older. Existing per-episode
 resume applies in the player. Entering a programme or episode does not autoplay.
-The episode list still opens separate episode details, and only the distinct
-full-player presentation exposes seek/recovery controls. When an episode's
+The episode list still opens separate episode details. The active episode shows
+the same Media3 time, progress and eligible seek as the full player; another
+episode does not borrow that timeline. The distinct full-player presentation
+keeps its recovery controls. When an episode's
 own art is unknown or unavailable it uses the programme's source cover.
 
 See [test and evidence provenance](TESTING.md) for deterministic emulator

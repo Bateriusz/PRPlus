@@ -14,6 +14,7 @@ import android.os.SystemClock
 import android.view.InputDevice
 import android.view.MotionEvent
 import androidx.annotation.OptIn
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.hasContentDescription
@@ -27,6 +28,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.lifecycle.Lifecycle
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
@@ -70,6 +72,7 @@ import java.util.concurrent.ExecutionException
 import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
+import java.util.concurrent.atomic.AtomicLong
 
 @RunWith(AndroidJUnit4::class)
 @OptIn(UnstableApi::class)
@@ -440,7 +443,65 @@ class PlaybackServiceUiTest {
         }
     }
 
-    private fun seed(context: Context, db: String, description: String? = null) {
+    @Test
+    fun backToActiveEpisodeAllowsMedia3SeekWithoutStartingOrReplacingAnItem() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val db = "episode-seek-${UUID.randomUUID()}.db"
+        val owner = PlaybackFixtureOwner(context)
+        val seekReceipt = AtomicLong(-1L)
+        LoopbackMp3().use { audio ->
+            seed(context, db, includeAnotherEpisode = true)
+            owner.install(LocalPlaybackFixture.Configuration(audio.source, db, observePlayer = { player ->
+                player.addListener(object : Player.Listener {
+                    override fun onPositionDiscontinuity(
+                        oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int,
+                    ) {
+                        if (reason == Player.DISCONTINUITY_REASON_SEEK) seekReceipt.set(newPosition.positionMs)
+                    }
+                })
+            }))
+            try {
+                ActivityScenario.launch(MainActivity::class.java).use {
+                    clickRow("fixture-station")
+                    clickRow("fixture-programme")
+                    clickRow("fixture-episode")
+                    compose.onNodeWithTag("archive-episode-seek").assertDoesNotExist()
+                    compose.onNodeWithTag("archive-episode-time").assertDoesNotExist()
+                    assertTrue(audio.requests.isEmpty())
+                    withPlaybackFixtureController(context) { control ->
+                        compose.onNodeWithTag("playback-entry").performScrollTo().performClick()
+                        eventually { onMain { control.isPlaying && control.isCurrentMediaItemSeekable && control.duration > 10_000 } }
+                        compose.onNodeWithTag("archive-back").performClick()
+                        compose.onNodeWithTag("archive-full-player").assertDoesNotExist()
+                        compose.onNodeWithTag("archive-episode-time").performScrollTo().assertIsDisplayed()
+                        val duration = onMain { control.duration }
+                        val target = (duration * .4).toLong()
+                        compose.onNodeWithTag("archive-episode-seek").performScrollTo().assertIsEnabled()
+                            .performSemanticsAction(SemanticsActions.SetProgress) { seek ->
+                                assertTrue("The active-episode seek must accept a new position.", seek(.4f))
+                            }
+                        eventually {
+                            seekReceipt.get() in (target - 300)..(target + 300) &&
+                                onMain { control.currentMediaItem?.mediaId == "fixture-episode" && control.isPlaying }
+                        }
+
+                        // Neither an item switch nor an implicit resume is permitted while looking at another episode.
+                        onMain { control.pause() }
+                        eventually { onMain { !control.playWhenReady } }
+                        compose.onNodeWithTag("archive-back").performClick()
+                        clickRow("fixture-other-episode")
+                        compose.onNodeWithTag("playback-entry").performScrollTo().assertIsEnabled()
+                        compose.onNodeWithTag("archive-episode-seek").assertDoesNotExist()
+                        compose.onNodeWithTag("archive-episode-time").assertDoesNotExist()
+                        assertFalse(onMain { control.playWhenReady })
+                        assertEquals("fixture-episode", onMain { control.currentMediaItem?.mediaId })
+                    }
+                }
+            } finally { owner.closeAndDelete(db) }
+        }
+    }
+
+    private fun seed(context: Context, db: String, description: String? = null, includeAnotherEpisode: Boolean = false) {
         val namespace = PublicRadioArchive.NAMESPACE
         val station = Station(ArchiveId(namespace, "fixture-station"), "Testowa antena")
         val programme = Programme(ArchiveId(namespace, "fixture-programme"), station.id, "Testowa audycja")
@@ -450,13 +511,18 @@ class PlaybackServiceUiTest {
             durationSeconds = description?.let { 944L }, description = description,
             media = ArchiveMedia.Reference("mp3:${LoopbackMp3.ID}"),
         )
+        val other = episode.copy(id = ArchiveId(namespace, "fixture-other-episode"), title = "Inny odcinek")
+        val entries = listOf(station, programme, episode) + listOfNotNull(other.takeIf { includeAnotherEpisode })
         val source = object : ArchiveSource {
             override val namespace = PublicRadioArchive.NAMESPACE
             override suspend fun fetch(request: ArchiveRequest): ArchiveReply =
-                ArchiveReply.Page("synthetic-media", listOf(station, programme, episode), null)
+                ArchiveReply.Page("synthetic-media", entries, null)
         }
         ArchiveRepository(context, db).use { repository ->
-            runBlocking { assertEquals(1L, repository.synchronize(source, RefreshMode.OBSERVATIONAL).counts.episodes) }
+            runBlocking {
+                assertEquals(if (includeAnotherEpisode) 2L else 1L,
+                    repository.synchronize(source, RefreshMode.OBSERVATIONAL).counts.episodes)
+            }
         }
     }
 

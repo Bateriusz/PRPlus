@@ -15,6 +15,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.LifecycleOwner
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import pl.prplus.archive.playback.appArtworkCache
 import androidx.compose.ui.graphics.asImageBitmap
@@ -68,24 +70,38 @@ internal fun ArchiveArtwork(
 
 internal data class ArtworkState(val bitmap: Bitmap?, val pending: Boolean = false, val sourceRef: String? = null)
 
-/** UI-facing state changes; a hard rejection immediately drops the rejected
- * primary, even when resolving its programme fallback will itself take time. */
+/** Prefer the primary when local pixels exist. On a cold primary miss, a
+ * programme fallback may appear from local storage while the origin responds.
+ * Never fetch the fallback from the network until the primary fails. */
 internal suspend fun resolveArchiveArtwork(
     cache: ProgrammeArtworkCache, primary: String, secondary: String?, publish: (ArtworkState) -> Unit,
-) {
-    val main = cache.load(primary) { publish(ArtworkState(it, sourceRef = primary)) }
+): Unit = coroutineScope {
+    val fallbackRef = secondary?.takeUnless { it == primary }
+    var standIn: Job? = null
+    val main = cache.load(primary) { retained ->
+        if (retained != null) publish(ArtworkState(retained, sourceRef = primary))
+        else if (fallbackRef != null) standIn = launch {
+            cache.readRetained(fallbackRef)?.let { publish(ArtworkState(it, sourceRef = fallbackRef)) }
+        }
+    }
+    // The local probe cannot replace a resolved primary after it has completed.
+    standIn?.cancelAndJoin()
     if (main != null) {
         publish(ArtworkState(main, sourceRef = primary))
-        return
+        return@coroutineScope
     }
-    if (secondary == null) {
+    if (fallbackRef == null) {
         publish(ArtworkState(null))
-        return
+        return@coroutineScope
     }
-    val known = cache.peek(secondary)
-    publish(ArtworkState(known, pending = known == null, sourceRef = secondary.takeIf { known != null }))
-    val fallback = cache.load(secondary) { publish(ArtworkState(it, sourceRef = secondary)) }
-    publish(ArtworkState(fallback, sourceRef = secondary.takeIf { fallback != null }))
+    // A hard rejection immediately drops the old primary, even if resolving the
+    // fallback itself now takes time. Its existing local pixels may stay visible.
+    val known = cache.peek(fallbackRef)
+    publish(ArtworkState(known, pending = known == null, sourceRef = fallbackRef.takeIf { known != null }))
+    val fallback = cache.load(fallbackRef) { retained ->
+        if (retained != null) publish(ArtworkState(retained, sourceRef = fallbackRef))
+    }
+    publish(ArtworkState(fallback, sourceRef = fallbackRef.takeIf { fallback != null }))
 }
 
 /** The same admitted source and application cache as ArchiveArtwork, also for hero palettes. */

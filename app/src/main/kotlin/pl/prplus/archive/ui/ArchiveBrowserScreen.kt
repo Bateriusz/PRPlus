@@ -78,6 +78,7 @@ import pl.prplus.archive.catalog.Programme
 import pl.prplus.archive.catalog.SourceFailure
 import pl.prplus.archive.library.ListeningHistory
 import pl.prplus.archive.playback.ArchiveMiniPlayer
+import pl.prplus.archive.playback.ArchivePlaybackProgress
 import pl.prplus.archive.playback.ArchivePlayerController
 import pl.prplus.archive.playback.ArchivePlayerState
 import pl.prplus.archive.playback.FullArchivePlayer
@@ -877,6 +878,9 @@ private fun EpisodeDetail(
             }
         },
     )
+    if (active && playback != null) {
+        ArchivePlaybackProgress(player, playback::seek, seekTag = "archive-episode-seek", timeTag = "archive-episode-time")
+    }
     history?.let { HistoryMark(it) }
     if (episode.presenters.isNotEmpty()) Text(stringResource(R.string.archive_presenters, episode.presenters.joinToString(", ")))
     Text(stringResource(row.mediaLabel()))
